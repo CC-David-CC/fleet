@@ -8,6 +8,7 @@ import {app} from '../src/app.js';
 import {createMemoryBackend} from '../src/core/backend.js';
 import {createStore} from '../src/core/store.js';
 import {bucketOf,COLLECTIONS} from '../src/core/schema.js';
+import {validateProjectRecords} from '../src/core/project.js';
 import {buildShell} from '../src/ui/shell.js';
 import {startViews} from '../src/ui/viewhost.js';
 import {initTheme} from '../src/ui/theme.js';
@@ -15,24 +16,10 @@ import {setMoneyDefaults} from '../src/core/money.js';
 import {recordFiles,replaceProjectFiles,projectFileBytes} from '../src/files.js';
 
 function invalid(){throw Error('Invalid Fleet project or attachment.');}
-function checkRecords(collections) {
-  if(!collections || Object.keys(collections).some(k=>!COLLECTIONS.includes(k))) invalid();
-  for(const name of COLLECTIONS) {
-    if(!Array.isArray(collections[name])) invalid();
-    const ids=new Set();
-    for(const record of collections[name]){
-      if(typeof record?.id!=='string' || !record.id || ids.has(record.id)) invalid();
-      ids.add(record.id);
-    }
-  }
-  const vehicles=new Set(collections.vehicles.map(v=>v.id));
-  if(collections.vehicles.some(v=>typeof v.name!=='string' || !v.name.trim()) ||
-     collections.serviceEntries.some(r=>!vehicles.has(r.vehicleId) || typeof r.date!=='string')) invalid();
-}
 window.mountJsonProject({app:'fleet',version:1,async prepare(doc,identity){
   const files=new Map();
   if(doc){
-    checkRecords(doc.collections);
+    validateProjectRecords(doc.collections);
     if(!doc.settings || typeof doc.settings!=='object') invalid();
     for(const record of Object.values(doc.collections).flat()){
       for(const a of recordFiles(record)){

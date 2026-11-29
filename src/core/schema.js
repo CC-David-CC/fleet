@@ -35,6 +35,12 @@ export const COLLECTIONS = [
   'comments',
 ];
 
+// Records whose history is owned by a vehicle. Renewals also support contacts.
+export const VEHICLE_RECORD_COLLECTIONS = [
+  'fuel', 'meters', 'issues', 'serviceEntries', 'workOrders', 'inspections',
+  'reminders', 'renewals', 'expenses', 'assignments',
+];
+
 /** Month-partitioned collections and the date field that picks the bucket. */
 export const PARTITIONED = {
   meters: 'date',
