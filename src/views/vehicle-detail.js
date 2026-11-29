@@ -272,7 +272,7 @@ export function render(ctx) {
           : miniEmpty('No work orders in progress.'),
         { actions: canEdit('workOrders') ? h('a.btn.sm.ghost', { href: `#/work-orders/new?vehicle=${id}` }, icon('plus', 15), 'Add') : null },
       ),
-      recallsCard(id),
+      app.env === 'webos' ? null : recallsCard(id),
       sectionCard(
         'Costs',
         h(

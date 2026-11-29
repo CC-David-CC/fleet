@@ -2,7 +2,6 @@ import { defineConfig } from 'vite';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import puterLocalhost from '../../dev/puter-localhost.mjs';
 
 /**
  * Writes this build's asset list and a build id into the service worker, so
@@ -32,8 +31,17 @@ export function swPrecache() {
 }
 
 export default defineConfig({
-  plugins: [puterLocalhost('fleet'), swPrecache()],
+
   base: './',
+  publicDir: false,
+  plugins: [{
+    name:'fleet-hosted-assets',
+    generateBundle() {
+      const add = name => this.emitFile({type:'asset',fileName:name,source:readFileSync(join('public',name))});
+      for (const name of ['manifest.json','favicon.ico']) add(name);
+      for (const folder of ['icons','legal']) for (const name of readdirSync(join('public',folder))) add(folder+'/'+name);
+    },
+  }],
   build: { target: 'es2022', cssTarget: 'safari15' },
   test: {
     environment: 'node',

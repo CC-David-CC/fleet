@@ -271,6 +271,6 @@ export function render(ctx) {
       decodeBtn.disabled = false;
     }
   }
-  page.form.wrapper('vin')?.append(h('div.row.vin-tools', decodeBtn, h('span.hint.grow', { 'aria-live': 'polite' }, vinHint)));
+  if (app.env !== 'webos') page.form.wrapper('vin')?.append(h('div.row.vin-tools', decodeBtn, h('span.hint.grow', { 'aria-live': 'polite' }, vinHint)));
   return { node: page.node, title: existing ? 'Edit vehicle' : 'New vehicle', dirty: () => page.form.dirty() };
 }

@@ -25,15 +25,17 @@ const SECTIONS = [
 ];
 
 export function render(ctx) {
-  const section = SECTIONS.some((s) => s.id === ctx.params.section) ? ctx.params.section : 'general';
+  const sections = app.env === 'webos' ? SECTIONS.filter(s=>!['team','data'].includes(s.id)) : SECTIONS;
+  const section = sections.some((s) => s.id === ctx.params.section) ? ctx.params.section : 'general';
   const nav = h(
     'nav.settings-nav',
     { 'aria-label': 'Settings sections' },
-    h('ul', SECTIONS.map((s) => h('li', h('a', { href: `#/settings/${s.id}`, 'aria-current': s.id === section ? 'page' : null }, icon(s.icon, 16), s.label)))),
+    h('ul', sections.map((s) => h('li', h('a', { href: `#/settings/${s.id}`, 'aria-current': s.id === section ? 'page' : null }, icon(s.icon, 16), s.label)))),
   );
   const readOnly = !canManageSettings() && section !== 'appearance' && section !== 'team';
   dirtyCheck = null;
-  const body = { general, vehicles, lists, team, appearance, data }[section](readOnly);
+  const pages = import.meta.env.PROD ? {general,vehicles,lists,appearance} : {general,vehicles,lists,team,appearance,data};
+  const body = pages[section](readOnly);
   return {
     node: h('div.page.settings-page', h('header.page-header', h('div.titles', h('h1', 'Settings'))), h('div.settings-layout', nav, h('div.settings-body', readOnly ? h('div.notice.warning', icon('lock'), h('span', 'Only the fleet owner and admins can change these settings.')) : null, body))),
     title: 'Settings',

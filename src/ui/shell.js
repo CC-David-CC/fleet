@@ -251,13 +251,13 @@ export function buildShell({ onSignIn } = {}) {
       h('span.kbd', '/'),
     ),
     h('div.spacer'),
-    syncEl,
+    app.env === 'webos' ? null : syncEl,
     h('button.icon-btn.desktop-only', { type: 'button', 'aria-label': 'Keyboard shortcuts', title: 'Keyboard shortcuts (?)', onClick: () => showShortcuts() }, icon('keyboard', 19)),
     alertBtn,
     addBtn,
     accountBtn,
   );
-  accountBtn.addEventListener('click', () => openAccountMenu(accountBtn, onSignIn));
+  accountBtn.addEventListener('click', () => app.env === 'webos' ? navigate('/settings/appearance') : openAccountMenu(accountBtn,onSignIn));
 
   const banner = app.demo
     ? h(
@@ -395,13 +395,13 @@ export function buildShell({ onSignIn } = {}) {
     clearTimeout(badgeTimer);
     badgeTimer = setTimeout(updateBadges, 150);
   };
-  onRoute(updateActive);
+  const unroute = onRoute(updateActive);
   updateActive(currentRoute());
   updateBrand();
   updateBadges();
   updateSync();
   updateAccount();
-  store.subscribe((changed) => {
+  const unsubscribe = store.subscribe((changed) => {
     if (changed.has('settings')) updateBrand();
     if (changed.has('sync')) updateSync();
     if ([...changed].some((c) => c !== 'sync')) {
@@ -410,11 +410,12 @@ export function buildShell({ onSignIn } = {}) {
     }
   });
   // Date-based alerts change as the day rolls over.
-  setInterval(updateBadges, 5 * 60 * 1000);
+  const interval = setInterval(updateBadges, 5 * 60 * 1000);
 
-  installShortcuts({ toggleRail: () => setRail(railMode === 'expanded' ? 'collapsed' : 'expanded'), addBtn });
+  const controller = new AbortController();
+  installShortcuts({ signal:controller.signal, toggleRail: () => setRail(railMode === 'expanded' ? 'collapsed' : 'expanded'), addBtn });
 
-  return { root, main, updateAccount };
+  return {root,main,updateAccount,dispose(){controller.abort();unsubscribe();unroute();clearInterval(interval);clearTimeout(badgeTimer);}};
 }
 
 // ---- Menus ----------------------------------------------------------------
@@ -618,7 +619,7 @@ export function showShortcuts() {
   });
 }
 
-function installShortcuts({ toggleRail, addBtn }) {
+function installShortcuts({ toggleRail, addBtn, signal }) {
   let gPending = false;
   let gTimer;
   document.addEventListener('keydown', (e) => {
@@ -660,7 +661,7 @@ function installShortcuts({ toggleRail, addBtn }) {
       gPending = true;
       gTimer = setTimeout(() => (gPending = false), 1200);
     }
-  });
+  },{signal});
 }
 
 export { openPopover };

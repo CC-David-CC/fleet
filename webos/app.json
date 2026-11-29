@@ -1,0 +1,8 @@
+{
+  "id": "fleet",
+  "name": "Fleet",
+  "entry": "index.mjs",
+  "extension": ".fleet",
+  "schema": "fleet/1",
+  "scopedStorage": true
+}

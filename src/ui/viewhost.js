@@ -115,6 +115,7 @@ export function onLeave(fn) {
   if (typeof fn === 'function') leaving.push(fn);
 }
 
+let routesDefined=false;
 export function startViews(main) {
   let active = null; // { dispose, dirty, lives }
   let token = 0;
@@ -132,7 +133,7 @@ export function startViews(main) {
       if (l.colls === 'all' || l.colls.some((c) => changed.has(c))) l.draw();
     }
   });
-  app.store.subscribe((changed) => {
+  const unsubscribe = app.store.subscribe((changed) => {
     for (const c of changed) if (c !== 'sync') changedColls.add(c);
     if (changedColls.size) flushLive();
   });
@@ -241,6 +242,7 @@ export function startViews(main) {
     }
   }
 
+  const controller = new AbortController();
   window.addEventListener('beforeunload', (e) => {
     // The app's own reloads keep unsent changes in the device cache first.
     // A form's unsaved edits are not kept anywhere, so they still ask.
@@ -250,12 +252,12 @@ export function startViews(main) {
       e.preventDefault();
       e.returnValue = '';
     }
-  });
+  },{signal:controller.signal});
 
-  defineRoutes();
-  onRoute(show);
+  if (!routesDefined) {defineRoutes(); routesDefined=true;}
+  const unroute=onRoute(show);
   startRouter();
-  return { current: currentRoute };
+  return {current:currentRoute,dispose(){token++;active?.dispose?.();active=null;controller.abort();unsubscribe();unroute();for(const fn of leaving.splice(0)) fn();}};
 }
 
 function notFound() {
