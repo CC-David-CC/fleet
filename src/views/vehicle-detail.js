@@ -46,7 +46,6 @@ import { openMeterDialog } from './meters.js';
 import { openExpenseDialog } from './expenses.js';
 import { openRenewalDialog } from './renewals.js';
 import { openAssignmentDialog } from './assignments.js';
-import { recallsCard } from './recalls.js';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -272,7 +271,6 @@ export function render(ctx) {
           : miniEmpty('No work orders in progress.'),
         { actions: canEdit('workOrders') ? h('a.btn.sm.ghost', { href: `#/work-orders/new?vehicle=${id}` }, icon('plus', 15), 'Add') : null },
       ),
-      app.env === 'webos' ? null : recallsCard(id),
       sectionCard(
         'Costs',
         h(

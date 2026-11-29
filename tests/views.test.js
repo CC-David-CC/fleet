@@ -74,7 +74,7 @@ describe('every screen renders on the sample fleet', () => {
       '#/work-orders', '#/work-orders?view=board', '#/work-orders/new', `#/work-orders/${first('workOrders')}`, '#/service-tasks', '#/service-programs', '#/service-programs/sp-light',
       '#/contacts', '#/contacts/c1', '#/contacts/new', '#/vendors', '#/vendors/vd1', '#/parts', '#/parts/p1', '#/parts/new', '#/purchase-orders', '#/purchase-orders/new', `#/purchase-orders/${first('purchaseOrders')}`,
       '#/fuel', '#/fuel/new', `#/fuel/${first('fuel')}`, '#/documents', '#/reports', '#/reports/costs', '#/reports/tco', '#/reports/fuel', '#/reports/utilization', '#/reports/service', '#/reports/tasks',
-      '#/reports/compliance', '#/reports/inspections', '#/reports/issues', '#/reports/expenses', '#/reports/inventory', '#/settings', '#/settings/vehicles', '#/settings/lists', '#/settings/team', '#/settings/data',
+      '#/reports/compliance', '#/reports/inspections', '#/reports/issues', '#/reports/expenses', '#/reports/inventory', '#/settings', '#/settings/vehicles', '#/settings/lists', '#/settings/appearance',
     ];
     const failures = [];
     for (const r of routes) {

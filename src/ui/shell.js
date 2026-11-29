@@ -5,19 +5,15 @@
 import { h, isTypingTarget } from './dom.js';
 import { icon } from './icons.js';
 import { openMenu, openPopover } from './menu.js';
-import { openDialog, confirmDialog } from './dialog.js';
-import { switchWorkspace } from '../team.js';
+import { openDialog } from './dialog.js';
 import { navigate, onRoute, currentRoute } from './router.js';
-import { segmented, avatar } from './components.js';
-import { getThemeMode, setThemeMode } from './theme.js';
-import { app, canEdit, role, reloadApp } from '../app.js';
+import { avatar } from './components.js';
+import { app, canEdit, role } from '../app.js';
 import { openSearch } from './search.js';
 import { createActions } from '../views/create.js';
-import { canSignOut, signOut, clearProfilePicture } from '../platform.js';
-import { clearUserCaches } from '../core/cache.js';
 import { computeAlerts } from '../views/alerts.js';
 
-export const REPO_URL = 'https://github.com/heyputer/everything';
+export const REPO_URL = 'https://github.com/CC-David-CC/fleet';
 const RAIL_KEY = 'fleet.rail';
 const OPEN_KEY = 'fleet.navOpen';
 
@@ -116,7 +112,7 @@ function loadOpen() {
   }
 }
 
-export function buildShell({ onSignIn } = {}) {
+export function buildShell() {
   const store = app.store;
   let railMode = 'expanded';
   try {
@@ -223,7 +219,6 @@ export function buildShell({ onSignIn } = {}) {
           { href: REPO_URL, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Source code on GitHub (opens in a new tab)', title: 'Source code on GitHub' },
           icon('github', 17),
         ),
-        h('span.powered.grow', 'Built on ', h('a', { href: 'https://developer.puter.com', target: '_blank', rel: 'noopener noreferrer' }, 'Puter')),
         railToggle,
       ),
     ),
@@ -232,8 +227,7 @@ export function buildShell({ onSignIn } = {}) {
 
   // ---- Top bar ------------------------------------------------------------
 
-  const syncEl = h('span.sync-status', { role: 'status', 'aria-live': 'polite' });
-  const accountBtn = h('button.account-btn', { type: 'button', 'aria-label': 'Account and appearance', title: 'Account' });
+  const accountBtn = h('button.account-btn', { type: 'button', 'aria-label': 'Appearance', title: 'Appearance' });
   const alertCount = h('span.alert-count', { hidden: true });
   const alertBtn = h('button.icon-btn.alert-btn', { type: 'button', 'aria-label': 'Needs attention', title: 'Needs attention', onClick: (e) => openAlerts(e.currentTarget) }, icon('bell', 19), alertCount);
   const addBtn = h('button.btn.primary.add-btn', { type: 'button', title: 'Add (N)', 'aria-label': 'Add new', onClick: (e) => openCreateMenu(e.currentTarget) }, icon('plus', 18), h('span.label', 'Add'));
@@ -251,23 +245,12 @@ export function buildShell({ onSignIn } = {}) {
       h('span.kbd', '/'),
     ),
     h('div.spacer'),
-    app.env === 'webos' ? null : syncEl,
     h('button.icon-btn.desktop-only', { type: 'button', 'aria-label': 'Keyboard shortcuts', title: 'Keyboard shortcuts (?)', onClick: () => showShortcuts() }, icon('keyboard', 19)),
     alertBtn,
     addBtn,
     accountBtn,
   );
-  accountBtn.addEventListener('click', () => app.env === 'webos' ? navigate('/settings/appearance') : openAccountMenu(accountBtn,onSignIn));
-
-  const banner = app.demo
-    ? h(
-        'section.demo-banner',
-        { 'aria-label': 'Demo mode' },
-        icon('info', 16),
-        h('span.grow', h('span.long', 'You are exploring a sample fleet. Changes stay in this tab and disappear when you leave.'), h('span.short', 'Sample fleet. Changes are not saved.')),
-        h('button.btn.sm.primary', { type: 'button', onClick: () => onSignIn?.() }, h('span.long', 'Sign in to start your fleet'), h('span.short', 'Sign in')),
-      )
-    : null;
+  accountBtn.addEventListener('click', () => navigate('/settings/appearance'));
 
   const tabbar = h(
     'nav.tabbar',
@@ -285,7 +268,7 @@ export function buildShell({ onSignIn } = {}) {
     { dataset: { rail: railMode } },
     h('a.skip-link', { href: '#main', onClick: (e) => (e.preventDefault(), main.focus()) }, 'Skip to content'),
     rail,
-    h('div.main-col', topbar, banner, main),
+    h('div.main-col', topbar, main),
     tabbar,
   );
 
@@ -353,38 +336,6 @@ export function buildShell({ onSignIn } = {}) {
     alertBtn.setAttribute('aria-label', n ? `Needs attention, ${n} items` : 'Needs attention');
   }
 
-  function updateSync() {
-    const st = store.state;
-    const pending = store.pendingCount();
-    let cls = '';
-    let ic = 'cloud-check';
-    let text = 'Saved';
-    if (app.demo) {
-      cls = 'demo';
-      ic = 'eye';
-      text = 'Demo';
-    } else if (!st.online) {
-      cls = 'offline';
-      ic = 'cloud-off';
-      text = pending ? `Offline, ${pending} unsaved` : 'Offline';
-    } else if (st.error && !pending) {
-      cls = 'offline';
-      ic = 'alert';
-      text = 'Not saved';
-    } else if (pending || st.syncing) {
-      ic = 'refresh';
-      text = pending ? 'Saving' : 'Syncing';
-    }
-    // It is a live region: rewriting the same status re-announces it.
-    const shown = `${cls}|${ic}|${text}`;
-    if (syncEl.dataset.shown !== shown) {
-      syncEl.dataset.shown = shown;
-      syncEl.className = `sync-status ${cls}`;
-      syncEl.replaceChildren(icon(ic, 15), h('span.label', text));
-    }
-    syncEl.title = st.error ? (st.online ? st.error : `Changes are kept on this device and will sync when the connection returns. (${st.error})`) : text;
-  }
-
   function updateAccount() {
     const name = app.user?.username || 'Guest';
     accountBtn.replaceChildren(avatar(name, { color: '#55606e', img: app.avatarUrl }));
@@ -399,13 +350,10 @@ export function buildShell({ onSignIn } = {}) {
   updateActive(currentRoute());
   updateBrand();
   updateBadges();
-  updateSync();
   updateAccount();
   const unsubscribe = store.subscribe((changed) => {
     if (changed.has('settings')) updateBrand();
-    if (changed.has('sync')) updateSync();
     if ([...changed].some((c) => c !== 'sync')) {
-      updateSync();
       badgesSoon();
     }
   });
@@ -459,113 +407,6 @@ function openAlerts(anchor) {
     },
     { align: 'end', label: 'Needs attention', width: 380 },
   );
-}
-
-function openAccountMenu(anchor, onSignIn) {
-  openPopover(
-    anchor,
-    ({ close }) => {
-      const link = (label, ic, attrs) => h(attrs.href ? 'a.menu-item' : 'button.menu-item', { type: attrs.href ? null : 'button', ...attrs }, icon(ic, 16), h('span.grow', label));
-      const items = [
-        link('Settings', 'settings', { href: '#/settings', onClick: () => close() }),
-        link('Keyboard shortcuts', 'keyboard', { onClick: () => (close(), showShortcuts()) }),
-        link('Source code on GitHub', 'github', { href: REPO_URL, target: '_blank', rel: 'noopener noreferrer', onClick: () => close() }),
-      ];
-      let footer = null;
-      if (app.demo) footer = link('Sign in with Puter', 'log-in', { onClick: () => (close(), onSignIn?.()) });
-      else if (canSignOut())
-        footer = link('Sign out', 'log-out', {
-          onClick: async () => {
-            close();
-            if (app.store.pendingCount()) {
-              const ok = await confirmDialog({
-                title: 'Sign out with unsaved changes?',
-                message: 'Some changes have not reached the cloud yet. Signing out now discards them.',
-                confirmLabel: 'Sign out anyway',
-                danger: true,
-              });
-              if (!ok) return;
-            }
-            // A shared driver phone or shop tablet must not keep the fleet's
-            // records around for the next person.
-            const uuid = app.user?.uuid;
-            app.store.detachCache();
-            clearProfilePicture();
-            try {
-              localStorage.removeItem(`fleet.workspaces:${uuid}`);
-              localStorage.removeItem('fleet.user');
-              await clearUserCaches(uuid);
-            } catch {}
-            signOut();
-            location.hash = '';
-            reloadApp();
-          },
-        });
-      return h(
-        'div.account-pop',
-        h(
-          'div.row.account-head',
-          avatar(app.user?.username || 'Guest', { color: '#55606e', img: app.avatarUrl, size: 'lg' }),
-          h('div.grow', h('div.account-name', app.demo ? 'Demo mode' : app.user?.username || ''), h('div.subtle.account-sub', app.demo ? 'Nothing is saved' : 'Signed in with Puter')),
-        ),
-        h('div.menu-sep'),
-        h(
-          'div.account-theme',
-          h('div.menu-label', 'Appearance'),
-          segmented({
-            label: 'Theme',
-            value: getThemeMode(),
-            items: [
-              { value: 'system', label: 'System', icon: 'monitor' },
-              { value: 'light', label: 'Light', icon: 'sun' },
-              { value: 'dark', label: 'Dark', icon: 'moon' },
-            ],
-            onChange: (v) => setThemeMode(v),
-          }),
-        ),
-        fleetSwitcher(close),
-        h('div.menu-sep'),
-        h('nav', { 'aria-label': 'Account' }, items),
-        footer ? [h('div.menu-sep'), footer] : null,
-      );
-    },
-    { align: 'end', label: 'Account and appearance', role: 'dialog' },
-  );
-}
-
-/** Lists the person's own fleet and those they joined, when there is a choice. */
-function fleetSwitcher(close) {
-  const ws = app.workspaces;
-  if (app.demo || !ws || !ws.joined?.length) return null;
-  const current = app.team && app.team.role !== 'owner' ? app.team.url : 'own';
-  const options = [
-    { id: 'own', label: 'My fleet', sub: current === 'own' ? app.store.state.settings.company.name || '' : '' },
-    ...ws.joined.map((j) => ({ id: j.url, label: j.business || 'Shared fleet', sub: j.role === 'admin' ? 'Admin' : j.role === 'driver' ? 'Driver' : 'Member' })),
-  ];
-  return [
-    h('div.menu-sep'),
-    h('div.menu-label', 'Fleet'),
-    h(
-      'div',
-      { role: 'group', 'aria-label': 'Switch fleet' },
-      options.map((o) =>
-        h(
-          'button.menu-item',
-          {
-            type: 'button',
-            'aria-current': o.id === current ? 'true' : null,
-            onClick: () => {
-              close();
-              if (o.id !== current) switchWorkspace(o.id);
-            },
-          },
-          icon(o.id === 'own' ? 'truck' : 'building', 16),
-          h('span.grow', o.label, o.sub ? h('span.menu-desc', o.sub) : null),
-          o.id === current ? icon('check', 16) : null,
-        ),
-      ),
-    ),
-  ];
 }
 
 function openMoreSheet() {

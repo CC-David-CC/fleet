@@ -137,11 +137,6 @@ export function telHref(number) {
   return digits ? `tel:${digits}` : null;
 }
 
-export function mapsUrl(address) {
-  const q = String(address || '').trim();
-  return q ? `https://www.openstreetmap.org/search?query=${encodeURIComponent(q)}` : null;
-}
-
 /** Normalize a VIN: uppercase, no spaces, letters I, O and Q are invalid. */
 export function cleanVin(vin) {
   return String(vin || '')

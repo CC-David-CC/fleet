@@ -16,7 +16,6 @@ let index = null;
 const JUMPS = () => [
   ...NAV.flatMap((n) => (n.children ? n.children.map((c) => ({ label: c.label, href: c.href, icon: n.icon })) : [{ label: n.label, href: n.href, icon: n.icon }])),
   { label: 'Settings', href: '#/settings', icon: 'settings' },
-  { label: 'Team access', href: '#/settings/team', icon: 'users' },
   { label: 'Vehicle statuses and types', href: '#/settings/vehicles', icon: 'truck' },
 ];
 

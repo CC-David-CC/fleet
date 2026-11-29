@@ -1,22 +1,10 @@
-/**
- * Attachments (photos, receipts, documents) live in the app's own
- * Puter folder, never in KV. Records only keep a small reference:
- *   { id, name, type, size, path, createdAt }
- *
- * Photos are downscaled in the browser before upload so a 12 MP phone
- * picture becomes a few hundred kilobytes.
- *
- * In the demo there is no cloud, so files live in memory for the session.
- */
-import { app } from './app.js';
+/** Browser-local attachment bytes, packed into the editable Fleet project. */
 import { newId } from './core/ids.js';
-import { call } from './team.js';
 export { formatBytes } from './core/format.js';
 
 const MAX_EDGE = 2000;
 const MAX_BYTES = 25 * 1024 * 1024;
-export const TEAM_MAX_BYTES = 8 * 1024 * 1024; // what the team server accepts per file
-const memory = new Map(); // demo: path -> Blob
+const memory = new Map(); // project path -> Blob
 const urlCache = new Map(); // path -> object URL
 
 // Types every browser can show. HEIC is converted to JPEG on upload where the
@@ -59,18 +47,10 @@ export async function saveFile(file, folder = 'files') {
   // Checked after shrinking: a 30 MB phone photo becomes a few hundred KB.
   const blob = await shrinkImage(file);
   if (blob.size > MAX_BYTES) throw new Error(`${file.name} is larger than 25 MB.`);
-  if (app.team?.url && blob.size > TEAM_MAX_BYTES) throw new Error(`${file.name} is larger than 8 MB, the limit for files in a shared fleet.`);
   const id = newId();
   const name = safeName(file.name);
   const path = `${folder}/${id}-${name}`;
-  if (app.env === 'webos' || app.demo || typeof puter === 'undefined') {
-    memory.set(path, blob);
-  } else if (app.team?.url) {
-    // Shared fleets keep files in the owner's drive, through the worker.
-    await call(app.team.url, 'fileWrite', { path, data: await toBase64(blob), type: blob.type || file.type || '' }, { timeoutMs: 120000 });
-  } else {
-    await puter.fs.write(path, blob, { createMissingParents: true, overwrite: true });
-  }
+  memory.set(path, blob);
   return { id, name: file.name, type: blob.type || file.type, size: blob.size, path, createdAt: new Date().toISOString() };
 }
 
@@ -78,13 +58,7 @@ export async function saveFile(file, folder = 'files') {
 export async function fileUrl(att) {
   if (urlCache.has(att.path)) return urlCache.get(att.path);
   let blob = memory.get(att.path);
-  if (!blob) {
-    if (app.env === 'webos' || app.demo || typeof puter === 'undefined') throw new Error('File not available');
-    if (app.team?.url) {
-      const out = await call(app.team.url, 'fileRead', { path: att.path }, { timeoutMs: 120000 });
-      blob = new Blob([fromBase64(out.data)], { type: att.type || out.type || '' });
-    } else blob = await puter.fs.read(att.path);
-  }
+  if (!blob) throw new Error('File not available');
   // Object URLs run with the app's origin, so a file a teammate uploaded
   // as HTML or SVG must never open as a page. Only photos and PDFs show
   // inline; anything else is plain bytes (the browser downloads it).
@@ -101,17 +75,7 @@ export async function deleteFile(att) {
   const url = urlCache.get(att.path);
   if (url) URL.revokeObjectURL(url);
   urlCache.delete(att.path);
-  if (app.env === 'webos') return;
-  if (!app.demo && app.team?.url) {
-    await call(app.team.url, 'fileDelete', { path: att.path });
-  } else if (!app.demo && typeof puter !== 'undefined') {
-    try {
-      await puter.fs.delete(att.path);
-    } catch (err) {
-      // Already gone is fine.
-      if (!/not.?found|subject_does_not_exist/i.test(String(err?.code || err?.message || err))) throw err;
-    }
-  }
+
 }
 
 /** Every file a record refers to: attachments, a photo, inspection photos. */
@@ -124,20 +88,6 @@ export function recordFiles(r) {
     for (const p of res.photos || []) if (p?.path) out.push(p);
     if (res.file?.path) out.push(res.file);
   }
-  return out;
-}
-
-async function toBase64(blob) {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
-}
-
-function fromBase64(b64) {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
 

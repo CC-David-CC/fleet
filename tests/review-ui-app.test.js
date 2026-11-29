@@ -105,22 +105,6 @@ describe('view host', () => {
   });
 });
 
-describe('shell', () => {
-  it('does not re-announce an unchanged save status on every edit', async () => {
-    await go('#/vehicles');
-    const status = document.querySelector('.sync-status');
-    expect(status.textContent).toBe('Demo');
-    const mutations = [];
-    const mo = new MutationObserver((m) => mutations.push(...m));
-    mo.observe(status, { childList: true, characterData: true, subtree: true });
-    const v = ctx.app.store.all('vehicles')[0];
-    ctx.app.store.patch('vehicles', v.id, { notes: 'checked' });
-    await tick(30);
-    mo.disconnect();
-    expect(mutations).toHaveLength(0);
-  });
-});
-
 describe('search palette', () => {
   it('acts on what was typed when Enter comes before the results refresh', async () => {
     await go('#/vehicles');

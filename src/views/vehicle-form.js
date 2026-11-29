@@ -7,7 +7,6 @@ import { toast } from '../ui/toast.js';
 import { OWNERSHIP } from '../core/status.js';
 import { checkVin, cleanVin, vinYear, vehicleName, METER_UNITS } from '../core/format.js';
 import { recordMeter } from '../core/actions.js';
-import { decodeVin } from '../core/vin.js';
 import { options, emptyPage, loadImage, noPermissionPage } from './common.js';
 import { saveFile, deleteFile, isImage } from '../files.js';
 
@@ -236,41 +235,7 @@ export function render(ctx) {
       navigate(`/vehicles/${saved.id}`, { replace: !existing });
     },
   });
-  // Decode fills the fields that are still empty from the public VIN database.
-  const decodeBtn = h('button.btn.sm', { type: 'button', onClick: decode }, icon('scan', 15), 'Decode VIN');
-  async function decode() {
-    const vals = page.form.values();
-    decodeBtn.disabled = true;
-    vinHint.textContent = 'Looking up the VIN...';
-    try {
-      const d = await decodeVin(vals.vin);
-      const filled = [];
-      const fill = (id, value, label) => {
-        if (value === undefined || value === null || value === '') return;
-        const cur = page.form.values()[id];
-        if (cur !== null && cur !== undefined && cur !== '' && !(id === 'type' && !existing && cur === s.vehicleTypes[0])) return;
-        if (id === 'type' && !s.vehicleTypes.includes(value)) return;
-        if (id === 'fuelType' && !s.fuelTypes.includes(value)) return;
-        page.form.set(id, value);
-        filled.push(label);
-      };
-      fill('year', d.year, 'year');
-      fill('make', d.make, 'make');
-      fill('model', d.model, 'model');
-      fill('trim', d.trim, 'trim');
-      fill('type', d.type, 'type');
-      fill('fuelType', d.fuelType, 'fuel type');
-      fill('engine', d.engine, 'engine');
-      fill('transmission', d.transmission, 'transmission');
-      fill('gvwr', d.gvwr, 'weight rating');
-      if (!page.form.values().name && d.make) page.form.set('name', [d.year, d.make, d.model].filter(Boolean).join(' '));
-      vinHint.textContent = filled.length ? `Decoded: ${[d.year, d.make, d.model, d.trim].filter(Boolean).join(' ')}. Filled ${filled.join(', ')}.` : `Decoded: ${[d.year, d.make, d.model].filter(Boolean).join(' ')}. Fields that already had values were kept.`;
-    } catch (err) {
-      vinHint.textContent = err.message;
-    } finally {
-      decodeBtn.disabled = false;
-    }
-  }
-  if (app.env !== 'webos') page.form.wrapper('vin')?.append(h('div.row.vin-tools', decodeBtn, h('span.hint.grow', { 'aria-live': 'polite' }, vinHint)));
+  vinHint.setAttribute('aria-live', 'polite');
+  page.form.wrapper('vin')?.append(vinHint);
   return { node: page.node, title: existing ? 'Edit vehicle' : 'New vehicle', dirty: () => page.form.dirty() };
 }

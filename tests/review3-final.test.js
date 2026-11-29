@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-/** Last fixes after the merged review: issue list bulk assign, VIN lookup errors. */
+/** Last fixes after the merged review: issue list bulk assign. */
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { polyfill, freshStore, settle, viewCtx, clickButton } from './review-vehicles-setup.js';
-import { decodeVin } from '../src/core/vin.js';
 import { app } from '../src/app.js';
 import { fuelWarnings } from '../src/core/fuel.js';
 
@@ -31,13 +30,6 @@ describe('issue list bulk assign', () => {
     expect(btn.getAttribute('aria-expanded')).toBe('true');
     expect(document.body.hasAttribute('aria-haspopup')).toBe(false);
     ctx.dispose?.();
-  });
-});
-
-describe('VIN lookup', () => {
-  it('explains an answer that is not VIN data instead of showing a parse error', async () => {
-    const html = async () => new Response('<html><body>502 Bad Gateway</body></html>', { status: 200, headers: { 'content-type': 'text/html' } });
-    await expect(decodeVin('1FTBR1C82MKA12345', html)).rejects.toThrow('The VIN lookup service sent an answer the app could not read. Try again later.');
   });
 });
 

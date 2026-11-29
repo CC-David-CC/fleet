@@ -1,40 +1,31 @@
 import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { app, canManageSettings } from '../app.js';
-import { navigate } from '../ui/router.js';
 import { toast } from '../ui/toast.js';
-import { confirmDialog, openDialog } from '../ui/dialog.js';
+import { confirmDialog } from '../ui/dialog.js';
 import { buildForm } from '../ui/form.js';
 import { segmented } from '../ui/components.js';
 import { getThemeMode, setThemeMode } from '../ui/theme.js';
-import { CURRENCIES, STATUS_COLORS, defaultSettings } from '../core/settings.js';
-import { COLLECTIONS } from '../core/schema.js';
+import { CURRENCIES, STATUS_COLORS } from '../core/settings.js';
 import { newId } from '../core/ids.js';
-import { downloadText } from '../core/csv.js';
-import { teamAccessCard } from './team-access.js';
-import { loadSampleData, removeSampleData, sampleCount } from './sample-data.js';
-import { REPO_URL } from '../ui/shell.js';
 
 const SECTIONS = [
   { id: 'general', label: 'General', icon: 'settings' },
   { id: 'vehicles', label: 'Vehicles', icon: 'truck' },
   { id: 'lists', label: 'Lists', icon: 'list' },
-  { id: 'team', label: 'Team access', icon: 'users' },
   { id: 'appearance', label: 'Appearance', icon: 'sun' },
-  { id: 'data', label: 'Data', icon: 'database' },
 ];
 
 export function render(ctx) {
-  const sections = app.env === 'webos' ? SECTIONS.filter(s=>!['team','data'].includes(s.id)) : SECTIONS;
-  const section = sections.some((s) => s.id === ctx.params.section) ? ctx.params.section : 'general';
+  const section = SECTIONS.some((s) => s.id === ctx.params.section) ? ctx.params.section : 'general';
   const nav = h(
     'nav.settings-nav',
     { 'aria-label': 'Settings sections' },
-    h('ul', sections.map((s) => h('li', h('a', { href: `#/settings/${s.id}`, 'aria-current': s.id === section ? 'page' : null }, icon(s.icon, 16), s.label)))),
+    h('ul', SECTIONS.map((s) => h('li', h('a', { href: `#/settings/${s.id}`, 'aria-current': s.id === section ? 'page' : null }, icon(s.icon, 16), s.label)))),
   );
-  const readOnly = !canManageSettings() && section !== 'appearance' && section !== 'team';
+  const readOnly = !canManageSettings() && section !== 'appearance';
   dirtyCheck = null;
-  const pages = import.meta.env.PROD ? {general,vehicles,lists,appearance} : {general,vehicles,lists,team,appearance,data};
+  const pages = {general,vehicles,lists,appearance};
   const body = pages[section](readOnly);
   return {
     node: h('div.page.settings-page', h('header.page-header', h('div.titles', h('h1', 'Settings'))), h('div.settings-layout', nav, h('div.settings-body', readOnly ? h('div.notice.warning', icon('lock'), h('span', 'Only the fleet owner and admins can change these settings.')) : null, body))),
@@ -210,10 +201,6 @@ function lists(readOnly) {
   );
 }
 
-function team() {
-  return teamAccessCard();
-}
-
 function appearance() {
   return h(
     'section.card.panel',
@@ -234,67 +221,3 @@ function appearance() {
     ),
   );
 }
-
-function data(readOnly) {
-  const store = app.store;
-  const input = h('input', { type: 'file', accept: 'application/json,.json', hidden: true });
-  input.addEventListener('change', async () => {
-    const f = input.files?.[0];
-    input.value = '';
-    if (!f) return;
-    try {
-      const backup = JSON.parse(await f.text());
-      if (backup?.app !== 'fleet' || !backup.collections) throw new Error('This is not a Fleet backup file.');
-      const counts = Object.values(backup.collections).reduce((a, l) => a + (Array.isArray(l) ? l.length : 0), 0);
-      if (!(await confirmDialog({ title: 'Restore this backup?', message: `${counts} records will be added or replace records with the same id. Records not in the backup are kept.`, confirmLabel: 'Restore' }))) return;
-      for (const c of COLLECTIONS) if (Array.isArray(backup.collections[c]) && backup.collections[c].length) store.bulkPut(c, backup.collections[c]);
-      if (backup.settings) store.saveSettings(backup.settings);
-      toast(`Restored ${counts} records`);
-    } catch (err) {
-      toast(err.message || 'The backup could not be read.', { type: 'error' });
-    }
-  });
-  const backup = () => {
-    const out = { app: 'fleet', version: 1, exportedAt: new Date().toISOString(), settings: store.state.settings, collections: Object.fromEntries(COLLECTIONS.map((c) => [c, store.all(c)])) };
-    downloadText(`fleet-backup-${app.today()}.json`, JSON.stringify(out, null, 1), 'application/json');
-  };
-  const nSample = sampleCount();
-  const deleteAll = async () => {
-    const ok = await confirmDialog({ title: 'Delete all fleet data?', message: 'Every vehicle, record, and setting in this fleet will be permanently deleted. Download a backup first if you might need it. Files you uploaded stay in your Puter drive.', confirmLabel: 'Delete everything', danger: true });
-    if (!ok) return;
-    for (const c of COLLECTIONS) store.bulkRemove(c, store.all(c).map((r) => r.id));
-    store.saveSettings({ ...defaultSettings(), onboarded: true });
-    toast('All fleet data deleted');
-    navigate('/');
-  };
-  return h(
-    'div.stack',
-    input,
-    h('section.card.panel', h('div.card-head', h('h2.grow', 'Backup')), h('div.card-body.stack', h('p.muted', 'Download everything as a JSON file you can keep or restore later. Lists also export to CSV from their More menu.'), h('div.row.wrap', h('button.btn', { type: 'button', onClick: backup }, icon('download', 15), 'Download backup'), readOnly ? null : h('button.btn', { type: 'button', onClick: () => input.click() }, icon('upload', 15), 'Restore from backup')))),
-    readOnly
-      ? null
-      : h(
-          'section.card.panel',
-          h('div.card-head', h('h2.grow', 'Sample data')),
-          h(
-            'div.card-body.stack',
-            h('p.muted', nSample ? `${nSample} sample records are in this fleet. Remove them before you start using it for real.` : 'Add a sample fleet with vehicles, fuel, service, and inspections to try every feature.'),
-            h('div.row', nSample ? h('button.btn', { type: 'button', onClick: async () => (await confirmDialog({ title: 'Remove sample data?', message: 'Only records marked as sample are removed.', confirmLabel: 'Remove', danger: true })) && (removeSampleData(), toast('Sample data removed'), navigate('/settings/data')) }, icon('trash', 15), 'Remove sample data') : h('button.btn', { type: 'button', onClick: () => (loadSampleData(), toast('Sample fleet added'), navigate('/')) }, icon('sparkles', 15), 'Add sample data')),
-          ),
-        ),
-    h(
-      'section.card.panel',
-      h('div.card-head', h('h2.grow', 'Where your data lives')),
-      h(
-        'div.card-body.stack',
-        h('p.muted', app.demo ? 'You are in the demo. Nothing is saved.' : app.team ? 'This fleet is shared through a team server in its owner’s Puter account. Records and files are stored there.' : 'Records are stored in your own Puter account. Photos and documents are files in this app’s folder in your Puter drive. A copy is kept on this device so the app works offline.'),
-        h('p', h('a', { href: REPO_URL, target: '_blank', rel: 'noopener noreferrer' }, 'Fleet is open source on GitHub'), '.'),
-      ),
-    ),
-    readOnly || app.team?.role && app.team.role !== 'owner'
-      ? null
-      : h('section.card.panel.danger-zone', h('div.card-head', h('h2.grow', 'Delete all data')), h('div.card-body.stack', h('p.muted', 'Permanently delete every record in this fleet.'), h('div.row', h('button.btn.danger', { type: 'button', onClick: deleteAll }, icon('trash', 15), 'Delete all data')))),
-  );
-}
-
-export { openDialog };

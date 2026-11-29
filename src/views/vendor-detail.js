@@ -3,7 +3,7 @@ import { icon } from '../ui/icons.js';
 import { app, lookup, canEdit } from '../app.js';
 import { navigate } from '../ui/router.js';
 import { toast } from '../ui/toast.js';
-import { vehicleName, telHref, mapsUrl } from '../core/format.js';
+import { vehicleName, telHref } from '../core/format.js';
 import { formatDate, addDays } from '../core/dates.js';
 import { VENDOR_KINDS } from '../core/status.js';
 import { docTotals } from '../core/totals.js';
@@ -56,7 +56,7 @@ export function render(ctx) {
             ['Phone', v.phone ? h('a', { href: telHref(v.phone) }, v.phone) : null],
             ['Email', v.email ? h('a', { href: `mailto:${v.email}` }, v.email) : null],
             ['Website', v.website ? h('a', { href: /^https?:\/\//.test(v.website) ? v.website : `https://${v.website}`, target: '_blank', rel: 'noopener noreferrer' }, v.website) : null],
-            ['Address', v.address ? h('a', { href: mapsUrl(v.address), target: '_blank', rel: 'noopener noreferrer' }, v.address) : null],
+            ['Address', v.address || null],
             ['Account number', v.accountNumber],
             ['Notes', v.notes ? h('span.pre-wrap', v.notes) : null],
           ])),

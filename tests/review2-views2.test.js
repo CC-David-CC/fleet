@@ -194,16 +194,6 @@ describe('code splitting', () => {
   });
 });
 
-describe('recall lookup', () => {
-  it('explains an answer that is not recall data instead of showing the parse error', async () => {
-    const { fetchRecalls } = await import('../src/core/recalls.js');
-    const html = async () => ({ ok: true, json: async () => JSON.parse('<!DOCTYPE html><html>') });
-    await expect(fetchRecalls({ year: 2020, make: 'Ford', model: 'Transit' }, html)).rejects.toThrow('The recall service sent an answer the app could not read. Try again later.');
-    const odd = async () => ({ ok: true, json: async () => ({ results: 'none' }) });
-    await expect(fetchRecalls({ year: 2020, make: 'Ford', model: 'Transit' }, odd)).rejects.toThrow('could not read');
-  });
-});
-
 describe('a reminder counted by meter alone', () => {
   beforeEach(async () => {
     await boot();

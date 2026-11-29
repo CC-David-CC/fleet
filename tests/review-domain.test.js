@@ -4,7 +4,6 @@ import { createMemoryBackend } from '../src/core/backend.js';
 import { bucketOf } from '../src/core/schema.js';
 import { defaultSettings } from '../src/core/settings.js';
 import * as act from '../src/core/actions.js';
-import { parseRecalls, fetchRecalls } from '../src/core/recalls.js';
 import * as R from '../src/core/reports.js';
 import { fuelTotal, fuelWarnings, fuelDerived } from '../src/core/fuel.js';
 import { lineLabor, lineParts, docTotals } from '../src/core/totals.js';
@@ -22,14 +21,6 @@ async function open(seed) {
 }
 
 const settings = defaultSettings();
-
-describe('recalls', () => {
-  it('reads NHTSA report dates as day/month/year', () => {
-    // The recalls API sends "21/02/2019" for 21 February 2019.
-    const list = parseRecalls({ results: [{ NHTSACampaignNumber: '19V103000', ReportReceivedDate: '21/02/2019' }, { NHTSACampaignNumber: '19V439000', ReportReceivedDate: '11/06/2019' }] });
-    expect(list.map((r) => r.date)).toEqual(['2019-06-11', '2019-02-21']);
-  });
-});
 
 describe('reports', () => {
   it('limits every report to the vehicles left by the group and type filters', () => {
@@ -285,27 +276,6 @@ describe('totals with credits', () => {
     expect(docTotals(credit)).toMatchObject({ subtotal: -10000, discount: 0, total: -10000 });
     const amount = { lineItems: [{ laborCost: -2000 }], discount: { type: 'amount', value: 500 } };
     expect(docTotals(amount)).toMatchObject({ subtotal: -2000, discount: 0, total: -2000 });
-  });
-});
-
-describe('recall lookup', () => {
-  it('retries without the trailing trim or size when the full model finds nothing', async () => {
-    // NHTSA lists "TRANSIT", not "Transit 250", but does list "Model Y".
-    const known = { TRANSIT: [{ NHTSACampaignNumber: '22V001000', ReportReceivedDate: '05/01/2022' }], 'MODEL Y': [{ NHTSACampaignNumber: '23V002000' }] };
-    const asked = [];
-    const fetchFn = async (url) => {
-      const model = new URL(url).searchParams.get('model');
-      asked.push(model);
-      return { ok: true, json: async () => ({ results: known[model.toUpperCase()] || [] }) };
-    };
-    expect((await fetchRecalls({ year: 2022, make: 'Ford', model: 'Transit 250' }, fetchFn)).map((r) => r.campaign)).toEqual(['22V001000']);
-    expect(asked).toEqual(['Transit 250', 'Transit']);
-    asked.length = 0;
-    expect(await fetchRecalls({ year: 2024, make: 'Tesla', model: 'Model Y' }, fetchFn)).toHaveLength(1);
-    expect(asked).toEqual(['Model Y']);
-    asked.length = 0;
-    expect(await fetchRecalls({ year: 2019, make: 'Isuzu', model: 'NPR-HD' }, fetchFn)).toEqual([]);
-    expect(asked).toEqual(['NPR-HD']);
   });
 });
 
