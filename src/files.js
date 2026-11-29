@@ -4,7 +4,7 @@ export { formatBytes } from './core/format.js';
 
 const MAX_EDGE = 2000;
 const MAX_BYTES = 25 * 1024 * 1024;
-const memory = new Map(); // project path -> Blob
+let memory = new Map(); // project path -> Blob
 const urlCache = new Map(); // path -> object URL
 
 // Types every browser can show. HEIC is converted to JPEG on upload where the
@@ -43,14 +43,18 @@ function safeName(name) {
 }
 
 /** Upload one File; resolves the attachment reference. */
-export async function saveFile(file, folder = 'files') {
+export function currentProjectFiles() {
+  return memory;
+}
+
+export async function saveFile(file, folder = 'files', files = memory) {
   // Checked after shrinking: a 30 MB phone photo becomes a few hundred KB.
   const blob = await shrinkImage(file);
   if (blob.size > MAX_BYTES) throw new Error(`${file.name} is larger than 25 MB.`);
   const id = newId();
   const name = safeName(file.name);
   const path = `${folder}/${id}-${name}`;
-  memory.set(path, blob);
+  files.set(path, blob);
   return { id, name: file.name, type: blob.type || file.type, size: blob.size, path, createdAt: new Date().toISOString() };
 }
 
@@ -93,12 +97,12 @@ export function recordFiles(r) {
 
 export function replaceProjectFiles(files) {
   for (const url of urlCache.values()) URL.revokeObjectURL(url);
-  urlCache.clear(); memory.clear();
-  for (const [path,blob] of files) memory.set(path,blob);
+  urlCache.clear();
+  memory = files;
 }
 
-export async function projectFileBytes(path) {
-  const file = memory.get(path);
+export async function projectFileBytes(path, files = memory) {
+  const file = files.get(path);
   if (!file) throw Error('Missing Fleet attachment.');
   return new Uint8Array(await file.arrayBuffer()).toBase64();
 }

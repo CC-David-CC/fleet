@@ -7,7 +7,7 @@ import { toast } from '../ui/toast.js';
 import { confirmDialog } from '../ui/dialog.js';
 import { navigate } from '../ui/router.js';
 import { vehicleName, vehicleDescription, contactName, formatEconomy, formatDecimal, formatDuration } from '../core/format.js';
-import { formatDate, relativeDays, addDays, diffDays, lastMonths, monthShort, formatTime } from '../core/dates.js';
+import { formatDate, relativeDays, addDays, diffDays, lastMonths, monthShort, formatRecordedTime } from '../core/dates.js';
 import { OWNERSHIP, statusMeta, issueOverdue } from '../core/status.js';
 import { reminderState, renewalState, describeSchedule } from '../core/reminders.js';
 import { docTotals } from '../core/totals.js';
@@ -559,8 +559,7 @@ function order(st) {
 
 /** Clock time of a timestamp in the viewer's time zone (submissions store UTC). */
 function localTime(iso) {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : formatTime(`${d.getHours()}:${d.getMinutes()}`);
+  return formatRecordedTime(iso, app.depot?.zone);
 }
 
 function lifeRemaining(veh, today) {

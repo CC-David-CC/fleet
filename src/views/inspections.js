@@ -3,7 +3,7 @@ import { icon } from '../ui/icons.js';
 import { renderList, fieldFilter } from '../ui/grid.js';
 import { app, lookup, canEdit } from '../app.js';
 import { vehicleName, formatDuration } from '../core/format.js';
-import { formatDate, formatTime, addDays } from '../core/dates.js';
+import { formatDate, formatRecordedTime, addDays } from '../core/dates.js';
 import { pill } from '../ui/components.js';
 import { vehicleCell, options, dash } from './common.js';
 
@@ -34,7 +34,7 @@ export function render(ctx) {
     rowHref: (s) => `#/inspections/${s.id}`,
     columns: [
       { id: 'vehicle', label: 'Vehicle', render: (s) => vehicleCell(s.vehicleId, { sub: false }), sort: (s) => vehicleName(lookup.vehicle(s.vehicleId)), csv: (s) => vehicleName(lookup.vehicle(s.vehicleId)) },
-      { id: 'submitted', label: 'Submitted', render: (s) => h('span', formatDate(s.date, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }), s.submittedAt ? h('span.cell-sub', formatTime(new Date(s.submittedAt).toTimeString().slice(0, 5))) : null), sort: (s) => s.submittedAt || s.date, csv: (s) => s.submittedAt || s.date },
+      { id: 'submitted', label: 'Submitted', render: (s) => h('span', formatDate(s.date, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }), s.submittedAt ? h('span.cell-sub', formatRecordedTime(s.submittedAt, app.depot?.zone)) : null), sort: (s) => s.submittedAt || s.date, csv: (s) => s.submittedAt || s.date },
       { id: 'form', label: 'Form', render: (s) => s.formName, sort: (s) => s.formName },
       { id: 'by', label: 'Inspector', render: (s) => s.by || dash(), sort: (s) => s.by || '' },
       { id: 'duration', label: 'Duration', render: (s) => (dur(s) ? formatDuration(dur(s)) : dash()), sort: dur },

@@ -138,6 +138,14 @@ export function startViews(main) {
     if (changedColls.size) flushLive();
   });
 
+  const askToLeave = () => confirmDialog({
+    title: 'Discard unsaved changes?',
+    message: 'You have changes on this page that have not been saved.',
+    confirmLabel: 'Discard changes',
+    cancelLabel: 'Keep editing',
+    danger: true,
+  });
+
   async function show(r) {
     if (ignoreNext) {
       ignoreNext = false;
@@ -150,13 +158,7 @@ export function startViews(main) {
       confirming = true;
       let leave;
       try {
-        leave = await confirmDialog({
-          title: 'Discard unsaved changes?',
-          message: 'You have changes on this page that have not been saved.',
-          confirmLabel: 'Discard changes',
-          cancelLabel: 'Keep editing',
-          danger: true,
-        });
+        leave = await askToLeave();
       } finally {
         confirming = false;
       }
@@ -257,7 +259,7 @@ export function startViews(main) {
   if (!routesDefined) {defineRoutes(); routesDefined=true;}
   const unroute=onRoute(show);
   startRouter();
-  return {current:currentRoute,dispose(){token++;active?.dispose?.();active=null;controller.abort();unsubscribe();unroute();for(const fn of leaving.splice(0)) fn();}};
+  return {current:currentRoute,canLeave:() => !active?.dirty?.() || askToLeave(),dispose(){token++;active?.dispose?.();active=null;controller.abort();unsubscribe();unroute();for(const fn of leaving.splice(0)) fn();}};
 }
 
 function notFound() {

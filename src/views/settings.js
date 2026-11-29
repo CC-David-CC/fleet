@@ -71,6 +71,10 @@ function general(readOnly) {
       },
     ],
   });
+  if (app.depot) {
+    const currency = form.node.querySelector('[name="currency"]');
+    if (currency) currency.disabled = true;
+  }
   if (readOnly) form.node.querySelectorAll('input,select,textarea,button').forEach((el) => (el.disabled = true));
   return h(
     'div',
@@ -78,7 +82,7 @@ function general(readOnly) {
     readOnly
       ? null
       : saveBar(form, (v) =>
-          app.store.saveSettings({ company: { name: v.name }, units: { distance: v.distance, volume: v.volume }, currency: v.currency, weekStart: Number(v.weekStart), laborRate: v.laborRate, dueSoon: { days: v.dueDays, meter: v.dueMeter }, issues: { fromInspections: v.fromInspections } }),
+          app.store.saveSettings({ company: { name: v.name }, units: { distance: v.distance, volume: v.volume }, currency: app.depot ? s.currency : v.currency, weekStart: Number(v.weekStart), laborRate: v.laborRate, dueSoon: { days: v.dueDays, meter: v.dueMeter }, issues: { fromInspections: v.fromInspections } }),
         ),
   );
 }

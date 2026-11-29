@@ -14,7 +14,8 @@ export const app = {
   team: null, // { url, role, business } when working in a shared fleet
   workspaces: null,
   reloading: false, // the app is reloading itself (see reloadApp)
-  today: () => todayISO(),
+  depot: null,
+  today: () => todayISO(undefined, app.depot?.zone),
   settings: () => app.store.state.settings,
 };
 

@@ -3,7 +3,7 @@ import { icon } from '../ui/icons.js';
 import { app, lookup, canEdit, canDelete } from '../app.js';
 import { navigate } from '../ui/router.js';
 import { vehicleName, formatDuration, formatDecimal } from '../core/format.js';
-import { formatDate, formatTime } from '../core/dates.js';
+import { formatDate, formatRecordedTime } from '../core/dates.js';
 import { pill, statusPill } from '../ui/components.js';
 import { detailHeader, sectionCard, vehicleCell, emptyPage, moreMenuButton, meterText, deleteWithUndo, loadImage, commentsPanel } from './common.js';
 import { fileUrl } from '../files.js';
@@ -51,7 +51,7 @@ export function render(ctx) {
       detailHeader({
         back: { label: 'Inspection history', href: '#/inspections' },
         title: `${s.formName}`,
-        sub: `${vehicleName(v)} · ${formatDate(s.date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}${s.submittedAt ? ` at ${formatTime(new Date(s.submittedAt).toTimeString().slice(0, 5))}` : ''}`,
+        sub: `${vehicleName(v)} · ${formatDate(s.date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}${s.submittedAt ? ` at ${formatRecordedTime(s.submittedAt, app.depot?.zone)}` : ''}`,
         meta: [failed.length ? pill(`${failed.length} failed`, 'red') : pill('All passed', 'green'), vehicleCell(s.vehicleId, { sub: false }), s.by ? h('span.row.gap-4', icon('user', 14), s.by) : null, dur ? h('span.row.gap-4', icon('timer', 14), formatDuration(dur)) : null, s.meter != null ? h('span.row.gap-4', icon('gauge', 14), meterText(s.meter, v)) : null],
         actions: [
           h('button.btn', { type: 'button', onClick: () => print() }, icon('printer', 15), 'Print'),

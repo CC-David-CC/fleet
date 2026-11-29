@@ -997,3 +997,27 @@
     display: none;
   }
 }
+
+.fleet-depots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fleet-depots .select { width: auto; max-width: 100%; }
+.depot-zone { font-size: 0.8rem; }
+.depot-field { display: grid; gap: 4px; min-width: 0; }
+.depot-report-table { overflow-x: auto; }
+.depot-report-table th, .depot-report-table td {
+  padding: 8px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+.depot-report-table th { text-align: left; }
+
+@media print {
+  .fleet-depots { display: none; }
+}

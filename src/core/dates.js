@@ -16,8 +16,19 @@ export function parseISODate(s) {
   return new Date(y, m - 1, d);
 }
 
-export function today(now = new Date()) {
-  return toISODate(now);
+export function today(now = new Date(), timeZone) {
+  if (!timeZone) return toISODate(now);
+  const parts = fmt({
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }, 'en-GB').formatToParts(now);
+  const value = (type) => parts.find((part) => part.type === type)?.value;
+  return `${value('year')}-${value('month')}-${value('day')}`;
+}
+
+export function formatRecordedTime(instant, timeZone) {
+  const date = new Date(instant);
+  if (!instant || Number.isNaN(date.getTime())) return '';
+  return fmt({ hour: 'numeric', minute: '2-digit', timeZone }).format(date);
 }
 
 export function addDays(iso, n) {
@@ -80,11 +91,11 @@ export function minutesToTime(min) {
 }
 
 const fmtCache = new Map();
-function fmt(opts) {
-  const key = JSON.stringify(opts);
+function fmt(opts, locale) {
+  const key = JSON.stringify([locale, opts]);
   let f = fmtCache.get(key);
   if (!f) {
-    f = new Intl.DateTimeFormat(undefined, opts);
+    f = new Intl.DateTimeFormat(locale, opts);
     fmtCache.set(key, f);
   }
   return f;

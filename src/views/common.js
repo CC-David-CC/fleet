@@ -7,7 +7,7 @@ import { vehicleName, vehicleDescription, contactName, formatMeter, METER_UNITS,
 import { formatDate, timeAgo, relativeDays } from '../core/dates.js';
 import { vehicleStatusMeta, VENDOR_KINDS, CONTACT_ROLES } from '../core/status.js';
 import { pill, dotStatus, emptyState, avatar } from '../ui/components.js';
-import { saveFile, fileUrl, deleteFile, isImage } from '../files.js';
+import { currentProjectFiles, saveFile, fileUrl, deleteFile, isImage } from '../files.js';
 import { toast } from '../ui/toast.js';
 import { confirmDialog, openDialog } from '../ui/dialog.js';
 import { openMenu } from '../ui/menu.js';
@@ -285,20 +285,22 @@ export function attachmentsPanel(coll, recordId, { title = 'Photos and documents
   panel.append(input);
 
   async function upload(files) {
+    const store = app.store;
+    const attachments = currentProjectFiles();
     const list = [...files];
     if (!list.length) return;
     const t = toast(`Uploading ${list.length} file${list.length === 1 ? '' : 's'}`, { type: 'info', duration: 60000 });
     const added = [];
     for (const f of list) {
       try {
-        added.push(await saveFile(f, `files/${folder}`));
+        added.push(await saveFile(f, `files/${folder}`, attachments));
       } catch (err) {
         toast(err.message || `Could not upload ${f.name}`, { type: 'error' });
       }
     }
     t();
     if (!added.length) return;
-    app.store.patch(coll, recordId, (r) => ({ ...r, attachments: [...(r.attachments || []), ...added] }));
+    store.patch(coll, recordId, (r) => ({ ...r, attachments: [...(r.attachments || []), ...added] }));
     toast(`${added.length} file${added.length === 1 ? '' : 's'} added`);
   }
   input.addEventListener('change', () => {
@@ -365,9 +367,10 @@ export function attachmentsPanel(coll, recordId, { title = 'Photos and documents
   }
 
   async function removeFile(att) {
+    const store = app.store;
     const ok = await confirmDialog({ title: 'Remove file?', message: `${att.name} will be deleted.`, confirmLabel: 'Remove', danger: true });
     if (!ok) return;
-    app.store.patch(coll, recordId, (r) => ({ ...r, attachments: (r.attachments || []).filter((a) => a.id !== att.id) }));
+    store.patch(coll, recordId, (r) => ({ ...r, attachments: (r.attachments || []).filter((a) => a.id !== att.id) }));
     deleteFile(att).catch(() => {});
   }
 

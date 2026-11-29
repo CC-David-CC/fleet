@@ -112,7 +112,7 @@ function loadOpen() {
   }
 }
 
-export function buildShell() {
+export function buildShell({ depotTools } = {}) {
   const store = app.store;
   let railMode = 'expanded';
   try {
@@ -268,7 +268,7 @@ export function buildShell() {
     { dataset: { rail: railMode } },
     h('a.skip-link', { href: '#main', onClick: (e) => (e.preventDefault(), main.focus()) }, 'Skip to content'),
     rail,
-    h('div.main-col', topbar, main),
+    h('div.main-col', topbar, depotTools, main),
     tabbar,
   );
 

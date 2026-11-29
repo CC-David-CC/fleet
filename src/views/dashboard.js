@@ -2,7 +2,7 @@ import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { app, lookup, canEdit } from '../app.js';
 import { vehicleName, formatDecimal, pluralize } from '../core/format.js';
-import { formatDate, relativeDays, addDays, lastMonths, monthShort, addInterval, formatTime } from '../core/dates.js';
+import { formatDate, relativeDays, addDays, lastMonths, monthShort, addInterval, formatRecordedTime } from '../core/dates.js';
 import { reminderState, renewalState } from '../core/reminders.js';
 import { issueOverdue, vehicleStatusMeta } from '../core/status.js';
 import { costLines, monthlyCosts, sumBy, usageByVehicle } from '../core/costs.js';
@@ -194,7 +194,7 @@ function draw() {
 
 /** Local time of day from a UTC timestamp ("2026-10-12T16:40:00Z"). */
 function localTime(iso) {
-  return formatTime(new Date(iso).toTimeString().slice(0, 5));
+  return formatRecordedTime(iso, app.depot?.zone);
 }
 
 function tile(title, href, nums) {
