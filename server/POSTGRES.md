@@ -41,3 +41,23 @@ Migration 004 links a driver handover reading to its depot, assignment and start
 Migration 005 uses the assignment as the parent of a stop. Within a depot project the assignment and stop ID identify one order reference, destination and planned day. Each stop can have multiple events. The event ID belongs to its specific stop, independent of its display position. Assignment vehicle and operator references continue to use the existing depot-scoped keys. The existing export reconstructs stops and events under their exact parent and preserves the bytes of earlier accepted revisions.
 
 The Files write checks planned days and event instants against the operator assignment in the depot time zone (UTC for an unnamed depot). A failure requires a reason. A retry begins with another departure. A delivered stop needs the driver's receipt reference. The stop and accepted event history are retained on subsequent writes to the same project. The server records the account that accepted each file revision, including an import of pre-existing history. A receipt reference records a driver report. Customer acknowledgment, robot scans and settlement have separate business authority.
+
+## Warehouse loading scans
+
+Migration 006 stores three independent facts. The target is identified by the Fleet item, depot, stable delivery stop key and package barcode. The assignment ID identifies which WebOS account can scan that package, its business and project command grant, the authorized stop version and the expiry. One receipt per target records the request and database time. The receipt also has a unique assignment key. The actor is reconstructed from that assignment's immutable account subject.
+
+A dispatcher first adds the scanner's separate WebOS account as a worker in Team projects. After saving a planned stop, the dispatcher uses Loading scans to choose the business, stop, barcode and account. Share the business and assignment IDs with that scanner. The scanner signs in using its own WebOS account key and sends the following through the existing signed Files command client.
+
+```js
+const receipt = await files.request('scan-record', {
+  resource: 'fleet-loading-scan',
+  business,
+  assignment,
+  requestId,
+  barcode,
+});
+```
+
+Choose a fresh UUID for the request before sending it. Retries for the same barcode reuse that UUID and receive the original receipt while the assignment still permits the request. One grant covers a saved stop version and a specific package. A destination correction retires the usability of old grants. Revocation or membership removal takes effect on the next request. Scans close at departure. Granting the scan command leaves project read, project edit and approval permissions separate.
+
+A dispatcher can reopen the Fleet project and select Loading scans to view the database-backed history, including past assignments. A scan acknowledges that the package was loaded. Delivery, customer acceptance and settlement have their own records. A working copy or exported project moves the route and delivery records. Scan receipts remain with the original item and business.

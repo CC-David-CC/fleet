@@ -1,0 +1,183 @@
+BEGIN;
+INSERT INTO webos_teams.command VALUES ('fleet','fleet.record-loading-scan');
+
+CREATE TABLE webos_fleet.scan_target (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    home text NOT NULL,
+    item uuid NOT NULL,
+    depot text NOT NULL,
+    relation text GENERATED ALWAYS AS ('delivery_stop') STORED,
+    stop text[] NOT NULL,
+    barcode text NOT NULL CHECK (barcode ~ '^[A-Za-z0-9._:-]{1,96}$'),
+    UNIQUE(home,item,depot,stop,barcode),
+    FOREIGN KEY(home,item,depot,stop,relation) REFERENCES webos_fleet.fact_key(home,item,depot,identity,relation)
+);
+CREATE TABLE webos_fleet.scanner_assignment (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    target uuid NOT NULL REFERENCES webos_fleet.scan_target,
+    business uuid NOT NULL REFERENCES webos_teams.business,
+    project uuid NOT NULL,
+    stop_since bigint NOT NULL CHECK (stop_since > 0),
+    scanner text NOT NULL REFERENCES webos_identity.subject,
+    assigned_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz NOT NULL CHECK (expires_at > assigned_at),
+    revoked_at timestamptz CHECK (revoked_at >= assigned_at),
+    UNIQUE(target,id)
+);
+CREATE UNIQUE INDEX fleet_active_scanner ON webos_fleet.scanner_assignment(target) WHERE revoked_at IS NULL;
+CREATE INDEX fleet_scanners_by_grant ON webos_fleet.scanner_assignment(business,project,scanner) WHERE revoked_at IS NULL;
+
+CREATE TABLE webos_fleet.scan_receipt (
+    target uuid PRIMARY KEY,
+    assignment uuid NOT NULL UNIQUE,
+    request_id uuid NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY(target,assignment) REFERENCES webos_fleet.scanner_assignment(target,id)
+);
+ALTER TABLE webos_fleet.scan_target ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webos_fleet.scanner_assignment ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webos_fleet.scan_receipt ENABLE ROW LEVEL SECURITY;
+
+CREATE FUNCTION webos_fleet.retire_scanner_grant() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+    UPDATE webos_fleet.scanner_assignment SET revoked_at=clock_timestamp()
+    WHERE (business,project,scanner)=(OLD.business,OLD.project,OLD.subject) AND revoked_at IS NULL;
+    RETURN OLD;
+END;
+$$;
+CREATE TRIGGER fleet_retire_scanner_grant AFTER DELETE ON webos_teams.project_grant
+    FOR EACH ROW WHEN (OLD.command='fleet.record-loading-scan') EXECUTE FUNCTION webos_fleet.retire_scanner_grant();
+
+CREATE FUNCTION webos_fleet.scan_entry(team uuid,names text[],expected text)
+RETURNS webos_files.current_entry
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_teams.manager(team); entry webos_files.current_entry;
+BEGIN
+    IF NOT webos_files.preview_available('fleet') THEN RAISE EXCEPTION 'Fleet preview unavailable' USING ERRCODE='42501'; END IF;
+    SELECT * INTO entry FROM webos_files.find_entry(who,names);
+    PERFORM webos_files.check_expected(who,entry.id,entry.ordinal,expected);
+    IF entry.id IS NULL OR expected IS NULL OR NOT EXISTS(SELECT FROM webos_fleet.native_editions
+        WHERE (owner_subject,item,ordinal)=(who,entry.id,entry.ordinal))
+        OR EXISTS(SELECT FROM webos_teams.project p WHERE (p.owner_subject,p.item)=(who,entry.id) AND p.business<>team) THEN
+        RAISE EXCEPTION 'Choose the saved project for this business' USING ERRCODE='42501';
+    END IF;
+    RETURN entry;
+END;
+$$;
+
+CREATE FUNCTION webos_fleet.stop_ready(who text,file_id uuid,site text,stop text[],issued bigint)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+    SELECT EXISTS(SELECT FROM webos_fleet.fact_delivery_stop d WHERE (d.home,d.item,d.depot,d.identity,d.since)=(who,file_id,site,stop,issued)
+                   AND d.until IS NULL)
+       AND NOT EXISTS(SELECT FROM webos_fleet.fact_delivery_event e WHERE (e.home,e.item,e.depot,e.identity[1:4])=(who,file_id,site,stop)
+                       AND e.until IS NULL)
+$$;
+
+CREATE FUNCTION webos_fleet.scan_options(team uuid,names text[],expected text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE entry webos_files.current_entry;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4831,0);
+    entry:=webos_fleet.scan_entry(team,names,expected);
+    RETURN jsonb_build_object(
+        'stops',coalesce((SELECT jsonb_agg(jsonb_build_object('depot',d.depot,'identity',d.identity,
+            'order',d.attributes->>'orderRef','destination',d.attributes->>'destination','date',d.attributes->>'plannedDate',
+            'ready',webos_fleet.stop_ready(d.home,d.item,d.depot,d.identity,d.since)) ORDER BY d.depot,d.identity)
+            FROM webos_fleet.fact_delivery_stop d WHERE (d.home,d.item)=(entry.subject,entry.id) AND d.until IS NULL),'[]'),
+        'assignments',coalesce((SELECT jsonb_agg(jsonb_build_object('assignment',a.id,'scanner',a.scanner,'barcode',t.barcode,
+            'expires',a.expires_at,'revoked',a.revoked_at,'order',d.attributes->>'orderRef','recordedAt',r.recorded_at,
+            'requestId',r.request_id,'currentStop',d.until IS NULL) ORDER BY a.assigned_at,a.id)
+            FROM webos_fleet.scan_target t JOIN webos_fleet.scanner_assignment a ON a.target=t.id
+            JOIN webos_fleet.fact_delivery_stop d ON (d.home,d.item,d.depot,d.identity,d.since)=(t.home,t.item,t.depot,t.stop,a.stop_since)
+            LEFT JOIN webos_fleet.scan_receipt r ON (r.target,r.assignment)=(t.id,a.id)
+            WHERE (t.home,t.item,a.business)=(entry.subject,entry.id,team)),'[]'));
+END;
+$$;
+
+CREATE FUNCTION webos_fleet.assign_scanner(team uuid,names text[],expected text,site text,stop text[],barcode text,
+    scanner_id text,minutes integer,previous uuid) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE entry webos_files.current_entry; issued bigint; target_id uuid; bound uuid; active uuid; result uuid;
+    stamp timestamptz;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4831,0);
+    entry:=webos_fleet.scan_entry(team,names,expected);
+    bound:=webos_teams.bind_project(team,names,expected,'fleet');
+    IF minutes IS NULL OR minutes NOT BETWEEN 1 AND 1440 OR barcode IS NULL OR barcode !~ '^[A-Za-z0-9._:-]{1,96}$' THEN
+        RAISE EXCEPTION 'A package barcode and one to 1440 minutes are required' USING ERRCODE='22023';
+    END IF;
+    SELECT d.since INTO issued FROM webos_fleet.fact_delivery_stop d
+    WHERE (d.home,d.item,d.depot,d.identity)=(entry.subject,entry.id,site,stop) AND d.until IS NULL;
+    IF issued IS NULL OR NOT webos_fleet.stop_ready(entry.subject,entry.id,site,stop,issued) THEN
+        RAISE EXCEPTION 'Choose a current stop that has not departed' USING ERRCODE='WF409';
+    END IF;
+    PERFORM FROM webos_identity.account u WHERE u.subject=scanner_id AND NOT u.disabled FOR SHARE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Scanner account unavailable' USING ERRCODE='42501'; END IF;
+    PERFORM webos_teams.set_grant(team,bound,scanner_id,'fleet.record-loading-scan',true);
+    INSERT INTO webos_fleet.scan_target(home,item,depot,stop,barcode) VALUES(entry.subject,entry.id,site,stop,barcode)
+        ON CONFLICT ON CONSTRAINT scan_target_home_item_depot_stop_barcode_key DO NOTHING;
+    SELECT t.id INTO STRICT target_id FROM webos_fleet.scan_target t
+        WHERE (t.home,t.item,t.depot,t.stop,t.barcode)=(entry.subject,entry.id,site,assign_scanner.stop,assign_scanner.barcode);
+    IF EXISTS(SELECT FROM webos_fleet.scan_receipt r WHERE r.target=target_id) THEN
+        RAISE EXCEPTION 'This package has a loading receipt' USING ERRCODE='WF409';
+    END IF;
+    SELECT a.id INTO active FROM webos_fleet.scanner_assignment a WHERE a.target=target_id AND a.revoked_at IS NULL;
+    IF active IS DISTINCT FROM previous THEN RAISE EXCEPTION 'Scanner assignment changed' USING ERRCODE='WF409'; END IF;
+    stamp:=clock_timestamp();
+    UPDATE webos_fleet.scanner_assignment SET revoked_at=stamp WHERE id=active;
+    INSERT INTO webos_fleet.scanner_assignment(target,business,project,stop_since,scanner,assigned_at,expires_at)
+        VALUES(target_id,team,bound,issued,scanner_id,stamp,stamp+make_interval(mins=>minutes)) RETURNING id INTO result;
+    RETURN result;
+END;
+$$;
+
+CREATE FUNCTION webos_fleet.revoke_scanner(team uuid,names text[],expected text,assignment uuid) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE entry webos_files.current_entry;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4831,0);
+    entry:=webos_fleet.scan_entry(team,names,expected);
+    UPDATE webos_fleet.scanner_assignment a SET revoked_at=coalesce(a.revoked_at,clock_timestamp())
+        FROM webos_fleet.scan_target t WHERE a.target=t.id AND (a.business,a.id,t.home,t.item)=(team,assignment,entry.subject,entry.id);
+    IF NOT FOUND THEN RAISE EXCEPTION 'Scanner assignment unavailable' USING ERRCODE='42501'; END IF;
+END;
+$$;
+
+CREATE FUNCTION webos_fleet.loading_scan(team uuid,assignment uuid,request uuid,barcode text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_teams.actor('replace'); a webos_fleet.scanner_assignment; p webos_teams.project; t webos_fleet.scan_target;
+    receipt webos_fleet.scan_receipt;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4831,0);
+    SELECT * INTO a FROM webos_fleet.scanner_assignment s WHERE (s.business,s.id,s.scanner)=(team,assignment,who);
+    IF NOT FOUND THEN RAISE EXCEPTION 'Scanner assignment unavailable' USING ERRCODE='42501'; END IF;
+    p:=webos_teams.assigned_project(team,a.project,'fleet','fleet.record-loading-scan','replace');
+    SELECT * INTO STRICT a FROM webos_fleet.scanner_assignment s WHERE s.id=assignment;
+    SELECT * INTO STRICT t FROM webos_fleet.scan_target target WHERE target.id=a.target;
+    IF a.revoked_at IS NOT NULL OR a.expires_at<=clock_timestamp() OR (t.home,t.item) IS DISTINCT FROM (p.owner_subject,p.item)
+        OR NOT EXISTS(SELECT FROM webos_fleet.fact_delivery_stop d WHERE (d.home,d.item,d.depot,d.identity,d.since)=(t.home,t.item,t.depot,t.stop,a.stop_since) AND d.until IS NULL)
+        OR NOT EXISTS(SELECT FROM webos_files.app_preview WHERE app='fleet' AND subject=p.owner_subject FOR SHARE) THEN
+        RAISE EXCEPTION 'Scanner assignment unavailable' USING ERRCODE='42501';
+    END IF;
+    IF barcode IS DISTINCT FROM t.barcode OR request IS NULL THEN RAISE EXCEPTION 'Unexpected package scan' USING ERRCODE='22023'; END IF;
+    SELECT * INTO receipt FROM webos_fleet.scan_receipt r WHERE r.target=t.id;
+    IF FOUND THEN
+        IF (receipt.assignment,receipt.request_id) IS DISTINCT FROM (assignment,request) THEN
+            RAISE EXCEPTION 'Package already scanned' USING ERRCODE='WF409';
+        END IF;
+    ELSE
+        IF NOT webos_fleet.stop_ready(t.home,t.item,t.depot,t.stop,a.stop_since) THEN
+            RAISE EXCEPTION 'Loading is closed for this stop' USING ERRCODE='WF409';
+        END IF;
+        INSERT INTO webos_fleet.scan_receipt(target,assignment,request_id) VALUES(t.id,assignment,request) RETURNING * INTO receipt;
+    END IF;
+    RETURN jsonb_build_object('requestId',receipt.request_id,'recordedAt',receipt.recorded_at,'assignment',receipt.assignment);
+END;
+$$;
+
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA webos_fleet FROM PUBLIC;
+GRANT USAGE ON SCHEMA webos_fleet TO :"files_role";
+GRANT EXECUTE ON FUNCTION webos_fleet.scan_options(uuid,text[],text),webos_fleet.assign_scanner(uuid,text[],text,text,text[],text,text,integer,uuid),
+    webos_fleet.revoke_scanner(uuid,text[],text,uuid),webos_fleet.loading_scan(uuid,uuid,uuid,text) TO :"files_role";
+COMMIT;

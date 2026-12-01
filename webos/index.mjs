@@ -16,6 +16,8 @@ export function mount(host) {
     if (!context.valid() || controller.signal.aborted) return;
     const {installTeamProjects}=await import('./team-projects.mjs');
     await installTeamProjects(view,context,controller.signal,manifest);
+    const {installScanner}=await import('./native/scanner.mjs');
+    if (context.valid() && !controller.signal.aborted) installScanner(view,context,controller.signal);
   }).catch(error=>{
     if (!controller.signal.aborted && ![403,404].includes(error.status)) console.warn('Fleet team controls unavailable.',error.message);
   });
