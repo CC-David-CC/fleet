@@ -136,6 +136,55 @@ def verify(database, start, reference, sample, original):
             newer=save(updated,fleet,'Full workshop.fleet')
             timings['sampleEditSeconds']=round(time.monotonic()-t,3)
             check('One added role in the full sample survives reopen',opened(newer,'Full workshop.fleet')==updated)
+            name = 'Dispatch PO-108.fleet'
+            project = deepcopy(reference)
+            shift = project['collections']['assignments'][0]
+            shift.update(start='2026-12-01', end='2026-12-03')
+            stop = dict(id='stop', orderRef='PO-108', destination='North dock', plannedDate='2026-12-01', events=[])
+            shift['deliveryStops'] = [stop]
+            planned = save(project, name=name)
+            check('Planned stop reopens under its assigned operator and truck', opened(planned, name) == project)
+            def event(kind, at, note):
+                return dict(id='e' + str(len(stop['events']) + 1), kind=kind, at=at, note=note)
+            stop['events'].append(event('departed', '2026-12-01T09:00:00.000Z', ''))
+            stop['events'].append(event('failed', '2026-12-01T10:15:00.000Z', 'Dock closed'))
+            failed = save(project, planned, name)
+            failed_project = deepcopy(project)
+            check('Failed delivery and reason survive generated reopen', opened(failed, name) == project)
+            reject('Stale dispatch revision cannot overwrite failure', 'WF409', lambda: save(project, planned, name))
+            for label, mutate in [
+                ('Edit accepted failure reason', lambda a: a['deliveryStops'][0]['events'][1].update(note='Changed')),
+                ('Remove failure event', lambda a: a['deliveryStops'][0]['events'].pop()),
+                ('Erase dispatched stop', lambda a: a.pop('deliveryStops')),
+                ('Change accepted destination', lambda a: a['deliveryStops'][0].update(destination='South dock')),
+                ('Deliver without a second departure', lambda a: a['deliveryStops'][0]['events'].append(event('delivered', '2026-12-01T11:00:00.000Z', 'X'))),
+                ('Backdate retry', lambda a: a['deliveryStops'][0]['events'].append(event('departed', '2026-12-01T10:14:00.000Z', ''))),
+                ('Duplicate event ID', lambda a: a['deliveryStops'][0]['events'].append(dict(event('departed', '2026-12-02T09:00:00.000Z', ''), id='e1'))),
+                ('Forged event author', lambda a: a['deliveryStops'][0]['events'][0].update(actor='u:driver')),
+                ('Invalid planned calendar date', lambda a: a['deliveryStops'][0].update(plannedDate='2026-02-30')),
+            ]:
+                invalid = deepcopy(project)
+                mutate(invalid['collections']['assignments'][0])
+                reject(label + ' refused', '22023', lambda: save(invalid, failed, name))
+            swapped = deepcopy(project)
+            contacts = swapped['collections']['contacts']
+            contacts.append(dict(contacts[0], id='relief-driver'))
+            swapped['collections']['assignments'][0]['contactId'] = 'relief-driver'
+            reject('Replacing the operator on an accepted trip refused', '22023', lambda: save(swapped, failed, name))
+            check('Rejected changes preserve the accepted failure', opened(failed, name) == failed_project)
+            stop['events'].append(event('departed', '2026-12-02T09:00:00.000Z', 'Next day'))
+            stop['events'].append(event('delivered', '2026-12-02T10:00:00.000Z', 'Proof slip 108'))
+            delivered = save(project, failed, name)
+            check('Second attempt and delivery receipt reopen in order', opened(delivered, name) == project)
+            stop['events'].append(event('departed', '2026-12-03T09:00:00.000Z', ''))
+            reject('Completed trip cannot depart again', '22023', lambda: save(project, delivered, name))
+        check('Earlier accepted dispatch edition keeps its bytes', json.loads(sql(
+            'SELECT webos_files.revision_bytes(%s,%s,%s)', (manager[0], *failed[:2])).fetchone()[0]) == failed_project)
+        check('Each accepted event is a separate fact with its Files actor',
+              sql("""SELECT count(*),count(DISTINCT e.identity),count(DISTINCT e.since),bool_and(r.actor=%s)
+                     FROM webos_fleet.fact_delivery_event e JOIN webos_files.revision r
+                       ON (r.subject,r.id,r.ordinal)=(e.home,e.item,e.since)
+                     WHERE (e.home,e.item)=(%s,%s)""", (manager[0],manager[0],delivered[0])).fetchone() == (4,4,2,True))
         with session(driver):
             own=save(start)
             check('Second registered account owns an independent file with the same path and project IDs',own[0]!=first[0])

@@ -1,6 +1,8 @@
 import { COLLECTIONS, VEHICLE_RECORD_COLLECTIONS } from './schema.js';
 
-export function validateProjectRecords(collections) {
+import { validateDeliveryStops } from './delivery.js';
+
+export function validateProjectRecords(collections, zone = 'UTC') {
   if (!collections || typeof collections !== 'object' ||
       Object.keys(collections).some((key) => !COLLECTIONS.includes(key))) {
     throw new Error('Invalid Fleet project collections.');
@@ -28,6 +30,7 @@ export function validateProjectRecords(collections) {
       }
     }
   }
+  for (const assignment of collections.assignments) validateDeliveryStops(assignment, zone);
   if (collections.serviceEntries.some(({ date }) => typeof date !== 'string')) {
     throw new Error('An imported service entry is missing its date.');
   }

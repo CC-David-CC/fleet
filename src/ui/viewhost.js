@@ -19,6 +19,7 @@ const VIEWS = {
   vehicles: () => import('../views/vehicles.js'),
   'vehicle-form': () => import('../views/vehicle-form.js'),
   vehicle: () => import('../views/vehicle-detail.js'),
+  'delivery-stops': () => import('../views/delivery-stops.js'),
   assignments: () => import('../views/assignments.js'),
   meters: () => import('../views/meters.js'),
   expenses: () => import('../views/expenses.js'),
@@ -73,6 +74,7 @@ export function defineRoutes() {
     route(`/${base}/:id`, single);
   };
   crud('vehicles', 'vehicles', 'vehicle', 'vehicle-form');
+  route('/delivery-stops', 'delivery-stops');
   route('/assignments', 'assignments');
   route('/meters', 'meters');
   route('/expenses', 'expenses');

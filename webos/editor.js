@@ -8,6 +8,7 @@ import { app } from '../src/app.js';
 import { createMemoryBackend } from '../src/core/backend.js';
 import { availableDepotProfile, projectDepotDocuments } from '../src/core/depots.js';
 import { setMoneyDefaults } from '../src/core/money.js';
+import { validateDeliveryStops } from '../src/core/delivery.js';
 import { validateProjectRecords } from '../src/core/project.js';
 import { bucketOf, COLLECTIONS } from '../src/core/schema.js';
 import { CURRENCIES } from '../src/core/settings.js';
@@ -21,7 +22,7 @@ import { startViews } from '../src/ui/viewhost.js';
 async function prepareDepot(profile, document) {
   const files = new Map();
   if (document) {
-    validateProjectRecords(document.collections);
+    validateProjectRecords(document.collections, profile?.zone);
     if (!document.settings || typeof document.settings !== 'object' || Array.isArray(document.settings)) {
       throw new Error('Invalid Fleet settings.');
     }
@@ -51,8 +52,9 @@ async function prepareDepot(profile, document) {
   return { profile, store, files };
 }
 
-async function depotSnapshot({ store, files }) {
+async function depotSnapshot({ profile, store, files }) {
   const collections = structuredClone(Object.fromEntries(COLLECTIONS.map((name) => [name, store.all(name)])));
+  for (const assignment of collections.assignments) validateDeliveryStops(assignment, profile?.zone);
   const settings = structuredClone(store.state.settings);
   const paths = new Set();
   for (const list of Object.values(collections)) {

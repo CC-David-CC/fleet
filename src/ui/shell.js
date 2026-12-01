@@ -31,6 +31,7 @@ export const NAV = [
     children: [
       { id: 'vehicles', label: 'Vehicle list', href: '#/vehicles', match: ['vehicles'] },
       { id: 'assignments', label: 'Assignments', href: '#/assignments', match: ['assignments'] },
+      { id: 'delivery-stops', label: 'Delivery stops', href: '#/delivery-stops', match: ['delivery-stops'] },
       { id: 'meters', label: 'Meter history', href: '#/meters', match: ['meters'] },
       { id: 'expenses', label: 'Expense history', href: '#/expenses', match: ['expenses'] },
     ],

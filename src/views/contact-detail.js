@@ -1,3 +1,4 @@
+import { hasDeliveryEvents } from '../core/delivery.js';
 import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { app, lookup, canEdit } from '../app.js';
@@ -111,6 +112,7 @@ const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 function deleteContact(c) {
   const store = app.store;
   const assignments = store.all('assignments').filter((a) => a.contactId === c.id);
+  if (assignments.some(hasDeliveryEvents)) return toast('Archive this contact to retain their delivery history.', { type: 'error' });
   const renewals = store.all('renewals').filter((r) => r.kind === 'contact' && r.contactId === c.id);
   const readings = assignmentReadings(store, assignments.map((a) => a.id));
   const operated = new Map(store.all('vehicles').filter((v) => v.operatorId === c.id || assignments.some((a) => a.vehicleId === v.id)).map((v) => [v.id, v.operatorId || null]));

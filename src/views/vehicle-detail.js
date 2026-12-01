@@ -1,3 +1,4 @@
+import { hasDeliveryEvents } from '../core/delivery.js';
 import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { app, lookup, canEdit } from '../app.js';
@@ -137,6 +138,9 @@ export function render(ctx) {
   }
 
   async function deleteVehicle(veh) {
+    if (store.all('assignments').some((a) => a.vehicleId === id && hasDeliveryEvents(a))) {
+      return toast('Archive this vehicle to retain its delivery history.', { type: 'error' });
+    }
     const counts = VEHICLE_RECORD_COLLECTIONS.map((c) => [c, store.all(c).filter((r) => r.vehicleId === id).length]).filter(([, n]) => n);
     const total = counts.reduce((s, [, n]) => s + n, 0);
     const ok = await confirmDialog({

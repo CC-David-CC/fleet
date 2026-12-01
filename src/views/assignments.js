@@ -1,10 +1,11 @@
+import { hasDeliveryEvents, validateDeliveryStops } from '../core/delivery.js';
 import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { renderList, fieldFilter } from '../ui/grid.js';
 import { openFormDialog } from '../ui/form.js';
 import { app, lookup, canEdit } from '../app.js';
 import { vehicleName, contactName } from '../core/format.js';
-import { formatDate, diffDays } from '../core/dates.js';
+import { addDays, formatDate, diffDays } from '../core/dates.js';
 import { assignVehicle, syncOperator, recordMeter, recomputeVehicleMeter } from '../core/actions.js';
 import { toast } from '../ui/toast.js';
 import { pill } from '../ui/components.js';
@@ -111,6 +112,10 @@ export function openAssignmentDialog(rec = {}) {
             {
               type: 'button',
               onClick: async () => {
+                if (hasDeliveryEvents(existing)) {
+                  toast('This assignment has a recorded delivery history.', { type: 'error' });
+                  return;
+                }
                 const done = await deleteWithUndo('assignments', existing, {
                   label: 'assignment',
                   // Its readings go too: with no assignment they could not be edited or voided.
@@ -136,6 +141,23 @@ export function openAssignmentDialog(rec = {}) {
       : null,
     onSave: (v) => {
       const today = app.today();
+      if (existing && hasDeliveryEvents(existing) && (existing.vehicleId !== v.vehicleId || existing.contactId !== v.contactId)) {
+        toast('This delivery history belongs to the recorded vehicle and operator.', { type: 'error' });
+        return false;
+      }
+      try {
+        if (existing) validateDeliveryStops({ ...existing, ...v }, app.depot?.zone);
+        else {
+          for (const a of store.all('assignments')) {
+            if (a.vehicleId === v.vehicleId && !a.end && a.start < v.start && a.deliveryStops?.length) {
+              validateDeliveryStops({ ...a, end: addDays(v.start, -1) }, app.depot?.zone);
+            }
+          }
+        }
+      } catch (error) {
+        toast(error.message, { type: 'error' });
+        return false;
+      }
       const rec2 = assignVehicle(store, { ...(existing || {}), ...v, end: v.end || null }, today);
       if (existing && existing.vehicleId !== v.vehicleId) syncOperator(store, existing.vehicleId, today);
       // A cleared meter (or end date) removes the reading recorded earlier.
