@@ -33,3 +33,5 @@ The keys below include the owning WebOS home and Files item. For a fact with a r
 | `evidence_file` | Within a depot, a native attachment path and revision determine one content digest. Separate references can point to the same original. |
 
 Migration 002 declares the supported collection relationships, including contact roles, inspection answers, workshop parts and purchase lines. Migration 003 assembles them for the requested revision, preserving array order and missing or explicitly null fields. Files validates a submitted document and confirms the digest of the generated edition. The source document and the generated edition can have different whitespace. Team operations use WebOS membership, purpose-specific grants and the Files revision checks. [Native project regressions](tests/native.py)
+
+Migration 004 links a driver handover reading to its depot, assignment and start or end. A single assignment can produce both readings. Each phase must identify the assignment's vehicle and calendar date. The exporter preserves the editor's suffixed source identifiers, including for assignment IDs that already contain hyphens.

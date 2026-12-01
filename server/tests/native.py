@@ -103,6 +103,27 @@ def verify(database, start, reference, sample, original):
                 invalid=deepcopy(regional);mutate(invalid)
                 reject(label+' refused','22023',lambda:save(invalid,rich))
             check('Rejected imports preserve the latest two-depot project',opened(rich)==regional)
+            handover=deepcopy(reference)
+            assignment=handover['collections']['assignments'][0]
+            assignment.update(id='driver-shift-start',end='2026-12-01',startMeter=12480,endMeter=12504)
+            for phase in ('start','end'):
+                handover['collections']['meters'].append({'id':'meter-'+phase,'vehicleId':assignment['vehicleId'],
+                    'date':assignment[phase],'value':assignment[phase+'Meter'],
+                    'source':{'type':'assignment','id':assignment['id']+'-'+phase}})
+            edition=save(handover,name='Driver assignment.fleet')
+            check('Start and end readings from one assignment round trip with their distinct phases',opened(edition,'Driver assignment.fleet')==handover)
+            for label,field,value in [('Wrong assignment','source',{'type':'assignment','id':'neighbor-end'}),
+                                      ('Wrong shift date','date','2026-11-29')]:
+                invalid=deepcopy(handover)
+                invalid['collections']['meters'][-1][field]=value
+                reject(label+' cannot supply a handover reading','22023',lambda:save(invalid,edition,'Driver assignment.fleet'))
+            wrong_vehicle=deepcopy(handover)
+            wrong_vehicle['collections']['vehicles'].append(dict(wrong_vehicle['collections']['vehicles'][0],id='other-truck'))
+            wrong_vehicle['collections']['meters'][-1]['vehicleId']='other-truck'
+            reject('A different vehicle cannot use the same handover','22023',lambda:save(wrong_vehicle,edition,'Driver assignment.fleet'))
+            duplicate=deepcopy(handover)
+            duplicate['collections']['meters'].append(dict(duplicate['collections']['meters'][-1],id='repeat'))
+            reject('One assignment end cannot produce two readings','22023',lambda:save(duplicate,edition,'Driver assignment.fleet'))
             t=time.monotonic()
             fleet=save(sample,name='Full workshop.fleet')
             timings['sampleSaveSeconds']=round(time.monotonic()-t,3)
