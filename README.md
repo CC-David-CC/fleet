@@ -1,8 +1,10 @@
 # Fleet for WebOS
 
-Open **Office → Fleet** to manage vehicles, inspections, service history, fuel, parts, and attachments.
+Open **Office → Fleet** to manage vehicles, driver assignments, delivery stops, inspections, service history, fuel, parts, and attachments.
 
-Save an editable `.fleet` file in **My files** and reopen it from Files. Anon fleet files are temporary within the guest session.
+On ksu.codes, Fleet is in restricted preview for enrolled test accounts. Save and reopen an editable `.fleet` project in **My files**. PostgreSQL stores accepted project records and reconstructs the file when it is opened or exported. The local viewer also supports temporary guest Files.
+
+Under **Vehicles → Delivery stops**, plan a stop on a driver assignment, record departure, and report a failed delivery or enter a delivery receipt reference. A second departure starts a retry. The project keeps the first failure after a later successful delivery. Dispatchers can grant a worker read or edit access to a saved project through **Team projects**.
 
 Name the default fleet and add depots in the depot bar. Each depot keeps its own vehicles, log history, attachments, calendar, and currency. Switch depots to use the standard Fleet screens, or export a depot report with costs in their original currencies. All depots reopen from the same project.
 
