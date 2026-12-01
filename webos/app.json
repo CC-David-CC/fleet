@@ -4,5 +4,7 @@
   "entry": "index.mjs",
   "extension": ".fleet",
   "schema": "fleet/1",
-  "scopedStorage": true
+  "scopedStorage": true,
+  "teamProjects": true,
+  "teamProjectHint": "Sharing includes all depots, driver details, inspections and attachments in this project."
 }
