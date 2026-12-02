@@ -59,8 +59,9 @@ export function installScanner(studio, context, signal) {
 
     function binding() {
       const file = studio.inspect();
-      if (file.dirty || !file.path || !file.acceptedRevision) throw Error('Save a Fleet project or reopen it from My files.');
-      return { business: business.value, path: file.path, revision: file.acceptedRevision };
+      if (file.dirty || !(file.project || file.path) || !file.acceptedRevision) throw Error('Save or reopen a Fleet project first.');
+      const source = file.project ? {project:file.project} : {path:file.path};
+      return { business: business.value, ...source, revision: file.acceptedRevision };
     }
 
     async function request(operation, fields = {}) {
