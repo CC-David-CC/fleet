@@ -10,8 +10,9 @@ from uuid import uuid4
 import psycopg
 
 
-def verify(database, fixture, *, catalog=False):
-    if database not in ('webos_qa_fleet_scanner02', 'webos_qa_fleet_catalog01'):
+def verify(database, fixture, *, catalog=False, registered=False):
+    release_restore = registered and database == 'webos_qa_lantern_financing_verified01'
+    if database not in ('webos_qa_fleet_scanner02', 'webos_qa_fleet_catalog01') and not release_restore:
         raise ValueError('Isolated scanner rehearsal database required')
     checks = []
     with psycopg.connect(dbname=database) as db:
@@ -27,9 +28,10 @@ def verify(database, fixture, *, catalog=False):
                     (who, 'qascanner'+uuid4().hex[:12], 'unusable'))
             execute('INSERT INTO webos_identity.registered_session VALUES(%s,%s,%s,0,%s,%s,%s)',
                     (secrets.token_urlsafe(32),sid,who,int(time.time())+900,x,y))
-            execute('INSERT INTO webos_teams.enrolled VALUES(%s)',(who,))
-            if preview:
-                execute("INSERT INTO webos_files.app_preview VALUES('fleet',%s)",(who,))
+            if not registered:
+                execute('INSERT INTO webos_teams.enrolled VALUES(%s)',(who,))
+                if preview:
+                    execute("INSERT INTO webos_files.app_preview VALUES('fleet',%s)",(who,))
             return who, sid, x, y, *epochs
 
         @contextmanager
@@ -59,6 +61,14 @@ def verify(database, fixture, *, catalog=False):
             checks.append(label)
 
         manager, scanner, alternate, outsider = account(True), account(), account(), account(True)
+        if registered:
+            with session(manager):
+                check('The dispatcher has no inherited eligibility before release',
+                      not execute("SELECT webos_files.preview_available('fleet')").fetchone()[0])
+            for device in (scanner, alternate):
+                execute('INSERT INTO webos_files.command_only_account VALUES(%s)', (device[0],))
+            execute("INSERT INTO webos_files.released_app VALUES ('fleet')")
+            execute('INSERT INTO webos_teams.registered_access VALUES (true)')
         team, other_team = uuid4(), uuid4()
         filename = ['Dispatch scanner.fleet']
         project = uuid4() if catalog else filename
