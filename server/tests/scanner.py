@@ -1,4 +1,5 @@
 """Exercise scanner assignments as the non-owner Files runtime on an isolated clone."""
+from base64 import b64encode
 from contextlib import contextmanager
 from copy import deepcopy
 from hashlib import sha256
@@ -10,14 +11,22 @@ from uuid import uuid4
 import psycopg
 
 
-def verify(database, fixture, *, catalog=False, registered=False):
-    release_restore = registered and database == 'webos_qa_lantern_financing_verified01'
+def verify(database, fixture, *, catalog=False, registered=False, retirement=False, migrations=()):
+    retirement_restore=database in ('webos_qa_retired_cap_table_package01','webos_qa_retired_fleet_package01')
+    release_restore = registered and (retirement_restore or database == 'webos_qa_lantern_financing_verified01')
     if database not in ('webos_qa_fleet_scanner02', 'webos_qa_fleet_catalog01') and not release_restore:
         raise ValueError('Isolated scanner rehearsal database required')
+    if (retirement and not (retirement_restore and registered)) or (migrations and not retirement):
+        raise ValueError('Use the isolated retirement restore for cleanup')
     checks = []
     with psycopg.connect(dbname=database) as db:
         execute = db.execute
         execute("SET LOCAL statement_timeout='45s'")
+        if migrations:
+            execute('SET LOCAL ROLE webos_live_migrator')
+            for migration in migrations:
+                execute(migration)
+            execute('RESET ROLE')
         epochs = execute('SELECT t.epoch::text,a.epoch::text FROM webos_files.tree_authority t CROSS JOIN webos_files.admission_authority a').fetchone()
 
         def account(preview=False):
@@ -35,13 +44,13 @@ def verify(database, fixture, *, catalog=False, registered=False):
             return who, sid, x, y, *epochs
 
         @contextmanager
-        def session(identity):
+        def session(identity, ready=True):
             with db.transaction():
                 execute('SET LOCAL ROLE webos_live_files')
                 assert execute('SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user').fetchone()==(False,False)
                 for k,v in zip(('subject','session','key_x','key_y','tree_epoch','admission_epoch'),identity,strict=True):
                     execute('SELECT set_config(%s,%s,true)',('webos_files.'+k,v))
-                if execute('SELECT webos_files.open_home()').fetchone()==('pending',):
+                if ready and execute('SELECT webos_files.open_home()').fetchone()==('pending',):
                     execute("SELECT webos_files.finish_tree_home(ARRAY['Documents'])")
                 yield
                 execute('RESET ROLE')
@@ -62,13 +71,14 @@ def verify(database, fixture, *, catalog=False, registered=False):
 
         manager, scanner, alternate, outsider = account(True), account(), account(), account(True)
         if registered:
-            with session(manager):
-                check('The dispatcher has no inherited eligibility before release',
-                      not execute("SELECT webos_files.preview_available('fleet')").fetchone()[0])
+            if not execute("SELECT 1 FROM webos_files.released_app WHERE app='fleet'").fetchone():
+                with session(manager):
+                    check('The dispatcher has no inherited eligibility before release',
+                          not execute("SELECT webos_files.preview_available('fleet')").fetchone()[0])
             for device in (scanner, alternate):
                 execute('INSERT INTO webos_files.command_only_account VALUES(%s)', (device[0],))
-            execute("INSERT INTO webos_files.released_app VALUES ('fleet')")
-            execute('INSERT INTO webos_teams.registered_access VALUES (true)')
+            execute("INSERT INTO webos_files.released_app VALUES ('fleet') ON CONFLICT DO NOTHING")
+            execute('INSERT INTO webos_teams.registered_access VALUES (true) ON CONFLICT DO NOTHING')
         team, other_team = uuid4(), uuid4()
         filename = ['Dispatch scanner.fleet']
         project = uuid4() if catalog else filename
@@ -79,16 +89,18 @@ def verify(database, fixture, *, catalog=False, registered=False):
         stop = ['assignments','assignment','deliveryStops','honey']
         job = doc['collections']['assignments'][0]
         job['deliveryStops'] = [{'id':'honey','orderRef':'PO-108','destination':'North dock','plannedDate':'2026-12-01','events':[]}]
+        if retirement:
+            job['deliveryStops'].append(dict(id='next',orderRef='PO-109',destination='South dock',plannedDate='2026-12-01',events=[]))
 
-        def save(prior=None):
-            body = json.dumps(doc,ensure_ascii=False).encode()
+        def save(prior=None, *, document=doc, target=project, title='Dispatch scanner'):
+            body = json.dumps(document,ensure_ascii=False).encode()
             if catalog:
                 accepted_revision = f'{prior[0]}.{prior[1]}' if prior else None
                 item, _, revision, digest, size = execute('SELECT * FROM webos_fleet.save_project(%s,%s,%s,%s)',
-                    (project,'Dispatch scanner',accepted_revision,body)).fetchone()
+                    (target,title,accepted_revision,body)).fetchone()
                 return item,int(revision.rsplit('.',1)[1]),digest,size
             return execute('SELECT * FROM webos_files.accept_transfer(%s,%s,%s,%s,%s)',
-                           (filename,prior[2] if prior else None,body,sha256(body).hexdigest(),
+                           (target,prior[2] if prior else None,body,sha256(body).hexdigest(),
                             f'{prior[0]}.{prior[1]}' if prior else None)).fetchone()
 
         def assign(barcode, worker=scanner[0], previous=None, business=team, revision=None):
@@ -124,6 +136,9 @@ def verify(database, fixture, *, catalog=False, registered=False):
             rejected('Concurrent assignment requires the current assignment ID','WF409',lambda: assign('BOX-109',alternate[0]))
             replacement=assign('BOX-109',alternate[0],stale)
             check('Reassigning creates a new scoped assignment',replacement!=stale)
+            if retirement:
+                last_assignment,=execute(f'SELECT webos_fleet.{prefix}assign_scanner(%s,%s,%s,%s,%s,%s,%s,30,NULL)',
+                    (team,project,accepted,depot,[*stop[:-1],'next'],'BOX-PENDING',alternate[0])).fetchone()
             execute(f'SELECT webos_fleet.{prefix}revoke_scanner(%s,%s,%s,%s)',(team,project,accepted,removed))
         execute("""UPDATE webos_fleet.scanner_assignment SET assigned_at=clock_timestamp()-interval '2 minutes',
             expires_at=clock_timestamp()-interval '1 minute' WHERE id=%s""",(expiry,))
@@ -153,7 +168,9 @@ def verify(database, fixture, *, catalog=False, registered=False):
             rejected('A second request cannot double scan the package','WF409',lambda: record(granted,uuid4()))
         with session(alternate):
             rejected('Second scanner cannot use the first scanner identity or assignment','42501',lambda: record(granted,uuid4()))
-            check('Replacement scanner can scan its assigned package',record(replacement,uuid4(),'BOX-109')['assignment']==str(replacement))
+            replacement_key=uuid4()
+            replacement_receipt=record(replacement,replacement_key,'BOX-109')
+            check('Replacement scanner can scan its assigned package',replacement_receipt['assignment']==str(replacement))
         with session(outsider):
             rejected('An enrolled outsider cannot use a known scanner assignment','42501',lambda: record(granted,uuid4()))
             if catalog:
@@ -175,6 +192,11 @@ def verify(database, fixture, *, catalog=False, registered=False):
         with session(scanner):
             rejected('A changed stop invalidates its prior unspent assignments','42501',lambda: record(changed,uuid4(),'BOX-CHANGED'))
         with session(manager):
+            if retirement:
+                original_payload=b'Fictional dispatcher loading slip '+uuid4().hex.encode()
+                original_path='files/loading/loading-slip.txt'
+                doc['files'][original_path]=b64encode(original_payload).decode()
+                doc['collections']['vehicles'][0]['attachments']=[dict(path=original_path,name='loading-slip.txt',size=len(original_payload))]
             job['deliveryStops'][0]['events'].append({'id':'departure','kind':'departed','at':'2026-12-01T14:00:00.000Z','note':'Loaded and departed'})
             departure=save(next_revision)
         with session(scanner):
@@ -200,6 +222,132 @@ def verify(database, fixture, *, catalog=False, registered=False):
                    AND NOT EXISTS(SELECT FROM webos_files.revision r LEFT JOIN webos_files.content c USING(digest)
                                   WHERE (r.subject,r.id)=(%s,%s) AND (r.opaque_digest IS NOT NULL OR c.digest IS NOT NULL))
                 """,(manager[0],project,manager[0],project)).fetchone()[0])
+        if retirement:
+            driver=account(True)
+            private_note=('Fictional unused draft '+uuid4().hex).encode()
+            draft_doc=deepcopy(doc)
+            vehicle=draft_doc['collections']['vehicles'][0]
+            draft_path='files/private/unused-note.txt'
+            vehicle['attachments'].append(dict(path=draft_path,name='unused-note.txt',size=len(private_note)))
+            draft_doc['files'][draft_path]=b64encode(private_note).decode()
+            tag='draft-contact-'+uuid4().hex
+            draft_doc['collections']['contacts'].append(dict(draft_doc['collections']['contacts'][0],id=tag))
+            with session(manager):
+                draft=save(departure,document=draft_doc)
+                private=deepcopy(fixture)
+                private['files'][draft_path]=b64encode(private_note).decode()
+                private['collections']['vehicles'][0]['attachments']=[dict(path=draft_path,name='unused-note.txt',size=len(private_note))]
+                private_item=save(document=private,target=uuid4() if catalog else ['Private fleet notes.fleet'],title='Private fleet notes')[0]
+                events=job['deliveryStops'][0]['events']
+                events.append(dict(id='failed-first',kind='failed',at='2026-12-01T15:00:00.000Z',note='Dock closed'))
+                failed=save(draft)
+                events.extend((dict(id='left-again',kind='departed',at='2026-12-01T16:00:00.000Z',note='Second attempt'),
+                               dict(id='delivered',kind='delivered',at='2026-12-01T17:00:00.000Z',note='Signed slip PO-108')))
+                delivered=save(failed)
+                if catalog:
+                    execute('SELECT webos_teams.set_worker(%s,%s,true)',(team,driver[0]))
+                    team_project,=execute("SELECT webos_teams.share_app_document('fleet',%s,%s,%s,%s,'read')",
+                        (team,project,f'{delivered[0]}.{delivered[1]}',driver[0])).fetchone()
+                rejected('The Files role cannot directly call Fleet cleanup','42501',lambda:execute(
+                    'SELECT webos_fleet.purge_private_project(%s,%s)',(manager[0],delivered[0])))
+
+            # Check the existing subject-keyed helper used by the other apps.
+            execute('CREATE TEMP TABLE qa_subject_period(subject text,item uuid,since bigint,until bigint)')
+            execute('INSERT INTO qa_subject_period VALUES (%s,%s,1,2),(%s,%s,2,3),(%s,%s,3,NULL),(%s,%s,1,NULL)',
+                (manager[0],delivered[0],manager[0],delivered[0],manager[0],delivered[0],manager[0],private_item))
+            execute("SELECT webos_files.prune_temporal_periods('qa_subject_period',%s,%s,ARRAY[1,3]::bigint[])",
+                    (manager[0],delivered[0]))
+            check('The existing subject-keyed helper compacts only its requested item',execute(
+                'SELECT item,since,until FROM qa_subject_period WHERE item=%s ORDER BY since',
+                (delivered[0],)).fetchall()==[(delivered[0],1,3),(delivered[0],3,None)] and execute(
+                'SELECT item,since,until FROM qa_subject_period WHERE item=%s',(private_item,)).fetchall()==[(private_item,1,None)])
+
+            expected={row[1]:execute('SELECT webos_files.revision_bytes(%s,%s,%s)',
+                (manager[0],*row[:2])).fetchone()[0] for row in (original,departure,failed,delivered)}
+            charge=str(uuid4())
+            execute('SELECT webos_credit.finish_signup(%s)',(manager[0],))
+            execute("SELECT webos_ledger.reserve_charge(%s,%s,9801,'Synthetic prior service')",(charge,manager[0]))
+            execute("SELECT webos_ledger.finish_charge(%s,%s,'posted')",(charge,manager[0]))
+            due,=execute('UPDATE webos_credit.account_lifetime SET paid_through='
+                         'floor(extract(epoch FROM clock_timestamp()))-60 WHERE subject=%s RETURNING paid_through',
+                         (manager[0],)).fetchone()
+
+            def maintenance(statement,*args):
+                with db.transaction():
+                    execute('SET LOCAL ROLE webos_live_renewal')
+                    assert execute('SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user').fetchone()==(False,False)
+                    result,=execute(statement,args).fetchone()
+                    execute('RESET ROLE')
+                    return result
+
+            check('Dispatcher expires through the restricted renewal worker',maintenance(
+                'SELECT webos_credit.process_due(%s,%s)',manager[0],due)=='retiring')
+            with session(alternate):
+                rejected('Retirement immediately prevents an otherwise ready scan from being accepted','42501',
+                         lambda:record(last_assignment,uuid4(),'BOX-PENDING'))
+            sweep='SELECT webos_credit.purge_retired_files(%s)'
+            result=maintenance(sweep,manager[0])
+            check('Cleanup removes the private project and keeps the dispatch without deferral',
+                  (result['removed'],result['preserved'],result['deferred'])==(1,1,0))
+            check('Only original scanner and recorded dispatch editions survive',execute(
+                'SELECT ordinal FROM webos_files.revision WHERE subject=%s ORDER BY ordinal',
+                (manager[0],)).fetchall()==[(n,) for n in sorted(expected)])
+            for ordinal,raw in expected.items():
+                assert execute('SELECT webos_files.revision_bytes(%s,%s,%s)',
+                    (manager[0],delivered[0],ordinal)).fetchone()==(raw,)
+            checks.append('Departure, failure, retry and loading slip retain exact accepted export bytes')
+            check('Private Fleet data loses its file, normalized identity and attachment bytes',not execute('''
+                SELECT 1 FROM webos_files.item WHERE (subject,id)=(%s,%s)
+                UNION ALL SELECT 1 FROM webos_fleet.fact_key WHERE home=%s AND identity=ARRAY['contacts',%s]
+                UNION ALL SELECT 1 FROM webos_files.content WHERE digest=%s''',
+                (manager[0],private_item,manager[0],tag,sha256(private_note).hexdigest())).fetchone())
+            check('The store keeps only the two signed scanner assignments for the dispatch',execute('''
+                SELECT count(*) FROM webos_fleet.scanner_assignment a JOIN webos_fleet.scan_target t ON t.id=a.target
+                WHERE (t.home,t.item)=(%s,%s)''',(manager[0],delivered[0])).fetchone()==(2,))
+            check('Retry cleanup does not delete any additional bytes',maintenance(sweep,manager[0])['content']==0)
+            with session(alternate):
+                check('The authorized scanner recovers only the exact accepted acknowledgement after expiry',
+                      record(replacement,replacement_key,'BOX-109')==replacement_receipt)
+                rejected('A different request ID cannot reopen or duplicate the scan','WF409',
+                         lambda:record(replacement,uuid4(),'BOX-109'))
+                rejected('A scanner cannot create a new scan for a retired dispatcher','42501',
+                         lambda:record(last_assignment,uuid4(),'BOX-PENDING'))
+            with db.transaction(force_rollback=True):
+                execute("UPDATE webos_fleet.scanner_assignment SET assigned_at=clock_timestamp()-interval '2 minutes', "
+                        "expires_at=clock_timestamp()-interval '1 minute' WHERE id=%s",(replacement,))
+                with session(alternate):
+                    rejected('An expired scanner cannot recover the acknowledgement','42501',
+                             lambda:record(replacement,replacement_key,'BOX-109'))
+            with session(scanner):
+                rejected('A deleted grant cannot reopen its original acknowledgement','42501',lambda:record(granted,key))
+            with session(outsider):
+                rejected('An unrelated account cannot recover a signed scanner acknowledgement','42501',
+                         lambda:record(replacement,replacement_key,'BOX-109'))
+            with session(manager,ready=False):
+                operation='SELECT * FROM webos_fleet.open_project(%s,%s)' if catalog else 'SELECT * FROM webos_files.file_info(%s)'
+                args=(project,None) if catalog else (filename,)
+                rejected('The retired dispatcher session cannot reopen the project','42501',lambda:execute(operation,args))
+            execute("DELETE FROM webos_teams.project_grant WHERE (business,subject,command)=(%s,%s,'fleet.record-loading-scan')",
+                    (team,alternate[0]))
+            with session(alternate):
+                rejected('Revocation stops future acknowledgement recovery','42501',
+                         lambda:record(replacement,replacement_key,'BOX-109'))
+            if catalog:
+                with session(driver):
+                    copied,=execute("SELECT webos_teams.take_app_document('fleet',%s,%s,%s,%s)",
+                        (team,team_project,'Received dispatch',uuid4())).fetchone()
+                    check('The explicitly shared driver project reopens at the exact accepted bytes',execute(
+                        'SELECT body FROM webos_fleet.open_project(%s,NULL)',(copied,)).fetchone()==(expected[delivered[1]],))
+                execute('DELETE FROM webos_teams.member WHERE (business,subject)=(%s,%s)',(team,driver[0]))
+                with session(driver):
+                    rejected('Removing team membership stops another archived driver copy','42501',lambda:execute(
+                        "SELECT webos_teams.take_app_document('fleet',%s,%s,%s,%s)",
+                        (team,team_project,'Denied dispatch',uuid4())))
+                    check('The driver retains their previously accepted private copy',execute(
+                        'SELECT body FROM webos_fleet.open_project(%s,NULL)',(copied,)).fetchone()==(expected[delivered[1]],))
+            else:
+                check('Scanner-only access did not create a shared project archive',not execute(
+                    'SELECT FROM webos_teams.retired_project WHERE business=%s',(team,)).fetchone())
         execute('SET CONSTRAINTS ALL IMMEDIATE')
         db.rollback()
     return checks
