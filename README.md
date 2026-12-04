@@ -2,7 +2,7 @@
 
 Signed-in dispatchers can open and save a Fleet project directly from the app. PostgreSQL keeps the accepted depot, vehicle, assignment and delivery facts. Download generates its editable `.fleet` backup. Open from My files still accepts a named book. Loading scans work with either entry and use only the assigned business, stop, package and account. Guest books use the existing temporary Files session.
 
-Open **Office → Fleet** to manage vehicles, driver assignments, delivery stops, inspections, service history, fuel, parts, and attachments.
+Open **Management → Assets & Inventory → Fleet** to manage vehicles, driver assignments, delivery stops, inspections, service history, fuel, parts, and attachments.
 
 On ksu.codes, Fleet is in restricted preview for enrolled test accounts. Save and reopen an editable `.fleet` project in **My files**. PostgreSQL stores accepted project records and reconstructs the file when it is opened or exported. The local viewer also supports temporary guest Files.
 
