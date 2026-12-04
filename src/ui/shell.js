@@ -13,7 +13,6 @@ import { openSearch } from './search.js';
 import { createActions } from '../views/create.js';
 import { computeAlerts } from '../views/alerts.js';
 
-export const REPO_URL = 'https://github.com/CC-David-CC/fleet';
 const RAIL_KEY = 'fleet.rail';
 const OPEN_KEY = 'fleet.navOpen';
 
@@ -215,11 +214,6 @@ export function buildShell({ depotTools } = {}) {
       h('a.nav-link.foot-link', { href: '#/settings', title: 'Settings', 'data-nav': 'settings' }, icon('settings', 18), h('span.label', 'Settings')),
       h(
         'div.rail-foot-row',
-        h(
-          'a.icon-btn.nav-icon-btn',
-          { href: REPO_URL, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Source code on GitHub (opens in a new tab)', title: 'Source code on GitHub' },
-          icon('github', 17),
-        ),
         railToggle,
       ),
     ),
@@ -423,7 +417,6 @@ function openMoreSheet() {
             : h('a.list-item.more-top', { href: n.href, onClick: () => close() }, icon(n.icon, 18), h('span.title.grow', n.label), icon('chevron-right', 16)),
         ),
         h('a.list-item.more-top', { href: '#/settings', onClick: () => close() }, icon('settings', 18), h('span.title.grow', 'Settings'), icon('chevron-right', 16)),
-        h('a.list-item.more-top', { href: REPO_URL, target: '_blank', rel: 'noopener noreferrer' }, icon('github', 18), h('span.title.grow', 'Source code on GitHub'), icon('external', 16)),
       ),
   });
 }
