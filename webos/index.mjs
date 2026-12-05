@@ -16,6 +16,8 @@ export function mount(host) {
   view.ready.then(async()=>{
     const context=await host.storage.workspaceFileContext();
     if (!context.valid() || controller.signal.aborted) return;
+    const {installEmergencyRelief}=await import('./emergency-relief.mjs');
+    installEmergencyRelief(view,context,controller.signal,host,'supplies');
     const {installTeamProjects}=await import('./team-projects.mjs');
     await installTeamProjects(view,context,controller.signal,manifest);
     const {installScanner}=await import('./native/scanner.mjs');
