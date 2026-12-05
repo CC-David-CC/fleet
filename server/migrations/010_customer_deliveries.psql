@@ -1,0 +1,410 @@
+BEGIN;
+
+CREATE TABLE webos_fleet.delivery_run (
+    id uuid PRIMARY KEY,
+    business uuid NOT NULL REFERENCES webos_business.workspace,
+    dispatcher text NOT NULL REFERENCES webos_identity.subject,
+    driver text NOT NULL REFERENCES webos_identity.subject,
+    receiver text NOT NULL REFERENCES webos_identity.subject,
+    crm_origin bigint NOT NULL REFERENCES webos_exchange.file_revision,
+    deal text NOT NULL,
+    pipeline text NOT NULL,
+    title text NOT NULL,
+    customer text NOT NULL,
+    destination text NOT NULL,
+    load_description text NOT NULL,
+    fleet_book uuid NOT NULL,
+    depot text NOT NULL,
+    assignment text NOT NULL,
+    vehicle text NOT NULL,
+    contact text NOT NULL,
+    vehicle_name text NOT NULL,
+    contact_name text NOT NULL,
+    planned_day date NOT NULL,
+    plan jsonb NOT NULL,
+    planned_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    planned_revision bigint UNIQUE REFERENCES webos_exchange.file_revision,
+    FOREIGN KEY(dispatcher,fleet_book) REFERENCES webos_files.item,
+    CHECK(receiver<>driver AND receiver<>dispatcher)
+);
+CREATE INDEX delivery_run_fleet ON webos_fleet.delivery_run(dispatcher,fleet_book);
+CREATE INDEX delivery_run_receiver ON webos_fleet.delivery_run(receiver);
+CREATE INDEX delivery_run_driver ON webos_fleet.delivery_run(driver);
+CREATE TABLE webos_fleet.delivery_run_event (
+    id uuid PRIMARY KEY,
+    run uuid NOT NULL REFERENCES webos_fleet.delivery_run,
+    position integer NOT NULL CHECK(position>0),
+    driver text NOT NULL REFERENCES webos_identity.subject,
+    kind text NOT NULL CHECK(kind IN ('departed','failed','delivered')),
+    occurred_at timestamptz NOT NULL,
+    note text NOT NULL CHECK(length(note)<=300),
+    fleet_revision bigint UNIQUE REFERENCES webos_exchange.file_revision,
+    UNIQUE(run,position),
+    CHECK(kind='departed' OR length(btrim(note))>0)
+);
+CREATE TABLE webos_fleet.delivery_run_receipt (
+    run uuid PRIMARY KEY REFERENCES webos_fleet.delivery_run,
+    receiver text NOT NULL REFERENCES webos_identity.subject,
+    delivered uuid NOT NULL UNIQUE REFERENCES webos_fleet.delivery_run_event,
+    signed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE TABLE webos_fleet.delivery_run_claim (
+    run uuid PRIMARY KEY REFERENCES webos_fleet.delivery_run_receipt,
+    ticket_revision bigint NOT NULL REFERENCES webos_exchange.file_revision,
+    receiver text NOT NULL REFERENCES webos_identity.subject,
+    ticket_book uuid NOT NULL,
+    ticket_key text NOT NULL,
+    linked_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE(receiver,ticket_book,ticket_key)
+);
+ALTER TABLE webos_fleet.delivery_run ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webos_fleet.delivery_run_event ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webos_fleet.delivery_run_receipt ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webos_fleet.delivery_run_claim ENABLE ROW LEVEL SECURITY;
+
+CREATE FUNCTION webos_fleet.delivery_run_actor(op text) RETURNS text
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_files.actor_for(op);
+BEGIN
+    IF NOT (webos_files.app_available_to('fleet',who) OR webos_files.app_available_to('crm',who)
+         OR webos_files.app_available_to('help-desk',who)) THEN
+        RAISE EXCEPTION 'Sign in for managed deliveries' USING ERRCODE='42501';
+    END IF;
+    RETURN who;
+END $$;
+
+CREATE FUNCTION webos_fleet.delivery_run_manager(team uuid,who text) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+    SELECT (webos_business.owns(team,who) OR webos_business.allowed(team,team,who,'manage'))
+        AND webos_files.app_available_to('fleet',who) AND webos_files.app_available_to('crm',who)
+        AND EXISTS(SELECT FROM webos_teams.member m WHERE (m.business,m.subject,m.role)=(team,who,'manager'))
+$$;
+
+CREATE FUNCTION webos_fleet.delivery_run_driver(team uuid,who text) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+    SELECT (webos_business.owns(team,who) OR webos_business.allowed(team,team,who,'work'))
+          AND webos_files.app_available_to('fleet',who)
+$$;
+
+CREATE FUNCTION webos_fleet.delivery_run_customer(team uuid,who text) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+    SELECT EXISTS(SELECT FROM webos_business.affiliation a JOIN webos_identity.account u ON u.subject=a.person AND NOT u.disabled
+        WHERE (a.business,a.person,a.relationship)=(team,who,'customer') AND a.until_at IS NULL)
+      AND (webos_files.app_available_to('fleet',who) OR webos_files.app_available_to('help-desk',who)
+         OR webos_files.app_available_to('crm',who))
+$$;
+
+CREATE FUNCTION webos_fleet.delivery_run_roles(d webos_fleet.delivery_run,who text) RETURNS text[]
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+    SELECT array_remove(ARRAY[
+      CASE WHEN d.dispatcher=who AND webos_fleet.delivery_run_manager(d.business,who) THEN 'dispatcher' END,
+      CASE WHEN d.driver=who AND webos_fleet.delivery_run_driver(d.business,who) THEN 'driver' END,
+      CASE WHEN d.receiver=who AND webos_fleet.delivery_run_customer(d.business,who) THEN 'receiver' END
+    ],NULL)
+$$;
+
+CREATE FUNCTION webos_fleet.delivery_run_access(wanted uuid,who text,duty text) RETURNS webos_fleet.delivery_run
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog AS $$
+DECLARE d webos_fleet.delivery_run; grants text[];
+BEGIN
+    SELECT * INTO d FROM webos_fleet.delivery_run WHERE id=wanted;
+    grants:=webos_fleet.delivery_run_roles(d,who);
+    IF d.id IS NULL OR cardinality(grants)=0 OR (duty IS NOT NULL AND NOT duty=ANY(grants)) THEN
+        RAISE EXCEPTION 'This delivery is unavailable to your account' USING ERRCODE='42501';
+    END IF;
+    RETURN d;
+END $$;
+
+CREATE FUNCTION webos_fleet.delivery_run_reference(wanted uuid) RETURNS text
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $$
+    SELECT 'DR-'||upper(wanted::text)
+$$;
+
+CREATE FUNCTION webos_fleet.delivery_run_source(who text,team uuid,item_id uuid,expected text,format text)
+RETURNS webos_files.current_app_project LANGUAGE plpgsql STABLE SET search_path=pg_catalog AS $$
+DECLARE f webos_files.current_app_project;
+BEGIN
+    IF NOT webos_files.app_available_to(split_part(format,'/',1),who)
+       OR EXISTS(SELECT FROM webos_teams.working_copy c WHERE (c.worker,c.item)=(who,item_id))
+       OR EXISTS(SELECT FROM webos_teams.project p WHERE (p.owner_subject,p.item)=(who,item_id) AND p.business<>team) THEN
+        RAISE EXCEPTION 'Choose an original project for the delivery' USING ERRCODE='42501';
+    END IF;
+    SELECT * INTO f FROM webos_files.current_app_project p WHERE (p.subject,p.id,p.codec)=(who,item_id,format);
+    IF f.id IS NULL OR (expected IS NOT NULL AND expected<>f.id::text||'.'||f.ordinal) THEN
+        RAISE EXCEPTION 'Reopen the current saved project' USING ERRCODE='WF409';
+    END IF;
+    RETURN f;
+END $$;
+
+CREATE FUNCTION webos_fleet.delivery_run_deals(doc jsonb)
+RETURNS TABLE(pipeline text,deal text,title text,customer text,contact text)
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+    WITH books AS (
+        SELECT coalesce(nullif(doc#>>'{pipeline,id}',''),'@primary') AS id,doc->'backup' AS data
+        UNION ALL SELECT e#>>'{pipeline,id}',e#>'{document,backup}' FROM jsonb_array_elements(doc->'pipelines') e
+    )
+    SELECT b.id,d->>'id',d->>'name',c->>'name',coalesce(nullif(p->>'name',''),
+        nullif(btrim(concat_ws(' ',p->>'firstName',p->>'lastName')),''),p->>'email')
+    FROM books b CROSS JOIN LATERAL jsonb_array_elements(b.data->'deals') d
+    JOIN LATERAL jsonb_array_elements(b.data->'companies') c ON c->>'id'=d->>'companyId'
+    JOIN LATERAL jsonb_array_elements(b.data->'contacts') p ON (p->>'id',p->>'companyId')=(d->>'contactId',c->>'id')
+    WHERE d->>'stage'='won' AND nullif(btrim(d->>'name'),'') IS NOT NULL AND nullif(btrim(c->>'name'),'') IS NOT NULL
+$$;
+
+CREATE FUNCTION webos_fleet.delivery_run_assignments(doc jsonb)
+RETURNS TABLE(depot text,assignment text,loc text[],depot_name text,zone text,vehicle text,contact text,
+    vehicle_name text,operator_name text,starts date,ends date)
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+    WITH sites AS (
+        SELECT coalesce(doc#>>'{depot,id}','') AS depot,ARRAY[]::text[] AS path,doc AS body,doc->'depot' AS profile
+        UNION ALL SELECT e#>>'{depot,id}',ARRAY['depots',(n-1)::text,'document'],e->'document',e->'depot'
+        FROM jsonb_array_elements(doc->'depots') WITH ORDINALITY x(e,n)
+    )
+    SELECT s.depot,a->>'id',s.path||ARRAY['collections','assignments',(n-1)::text],
+        coalesce(s.profile->>'name','Fleet'),coalesce(s.profile->>'zone','UTC'),v->>'id',p->>'id',
+        coalesce(nullif(v->>'name',''),nullif(v->>'unitNumber',''),v->>'id'),
+        coalesce(nullif(p->>'name',''),nullif(btrim(concat_ws(' ',p->>'firstName',p->>'lastName')),''),p->>'id'),
+        (a->>'start')::date,nullif(a->>'end','')::date
+    FROM sites s CROSS JOIN LATERAL jsonb_array_elements(s.body#>'{collections,assignments}') WITH ORDINALITY a(a,n)
+    JOIN LATERAL jsonb_array_elements(s.body#>'{collections,vehicles}') v ON v->>'id'=a->>'vehicleId'
+    JOIN LATERAL jsonb_array_elements(s.body#>'{collections,contacts}') p ON p->>'id'=a->>'contactId'
+$$;
+
+CREATE FUNCTION webos_fleet.delivery_run_events(wanted uuid) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+    SELECT coalesce(jsonb_agg(jsonb_build_object('id',e.id,'kind',e.kind,
+        'at',to_char(e.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'note',e.note)
+        ORDER BY e.position),'[]') FROM webos_fleet.delivery_run_event e WHERE e.run=wanted
+$$;
+
+CREATE FUNCTION webos_fleet.delivery_run_state(wanted uuid) RETURNS text
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+    SELECT CASE WHEN EXISTS(SELECT FROM webos_fleet.delivery_run_claim WHERE run=wanted) THEN 'claimed'
+      WHEN EXISTS(SELECT FROM webos_fleet.delivery_run_receipt WHERE run=wanted) THEN 'received'
+      ELSE coalesce((SELECT kind FROM webos_fleet.delivery_run_event WHERE run=wanted ORDER BY position DESC LIMIT 1),'planned') END
+$$;
+
+CREATE FUNCTION webos_fleet.delivery_run_list() RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_fleet.delivery_run_actor('read');
+BEGIN
+    RETURN jsonb_build_object('businesses',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',b.id,'name',b.name) ORDER BY b.name),'[]')
+        FROM webos_teams.business b WHERE webos_fleet.delivery_run_manager(b.id,who)),
+      'runs',(SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.planned_at DESC,r.id),'[]') FROM (
+        SELECT d.id,d.title,d.customer,d.destination,d.planned_at,webos_fleet.delivery_run_state(d.id) AS state,
+            webos_fleet.delivery_run_reference(d.id) AS reference
+        FROM webos_fleet.delivery_run d WHERE who IN (d.dispatcher,d.driver,d.receiver)
+           AND cardinality(webos_fleet.delivery_run_roles(d,who))>0
+        ORDER BY d.planned_at DESC,d.id LIMIT 100) r));
+END $$;
+
+CREATE FUNCTION webos_fleet.delivery_run_details(wanted uuid) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_fleet.delivery_run_actor('read'); d webos_fleet.delivery_run;
+BEGIN
+    d:=webos_fleet.delivery_run_access(wanted,who,NULL);
+    RETURN jsonb_build_object('id',d.id,'reference',webos_fleet.delivery_run_reference(d.id),'title',d.title,'customer',d.customer,
+      'destination',d.destination,'load',d.load_description,'vehicle',d.vehicle_name,'operator',d.contact_name,'day',d.planned_day,
+      'driver',(SELECT username FROM webos_identity.account WHERE subject=d.driver),
+      'receiver',(SELECT username FROM webos_identity.account WHERE subject=d.receiver),
+      'state',webos_fleet.delivery_run_state(d.id),'roles',webos_fleet.delivery_run_roles(d,who),
+      'crm',(SELECT token FROM webos_exchange.revision_info WHERE revision=d.crm_origin),
+      'planned',(SELECT token FROM webos_exchange.revision_info WHERE revision=d.planned_revision),
+      'events',(SELECT coalesce(jsonb_agg(jsonb_build_object('kind',e.kind,'at',e.occurred_at,'note',e.note,
+          'actor',a.username,'revision',i.token) ORDER BY e.position),'[]')
+        FROM webos_fleet.delivery_run_event e LEFT JOIN webos_exchange.revision_info i ON i.revision=e.fleet_revision
+        LEFT JOIN webos_identity.account a ON a.subject=e.driver WHERE e.run=wanted),
+      'receipt',(SELECT jsonb_build_object('signedAt',r.signed_at,'actor',u.username)
+        FROM webos_fleet.delivery_run_receipt r LEFT JOIN webos_identity.account u ON u.subject=r.receiver WHERE r.run=wanted),
+      'claim',(SELECT jsonb_build_object('ticket',split_part(c.ticket_key,':',4),'revision',i.token,'subject','Delivery claim '||
+          webos_fleet.delivery_run_reference(wanted)) FROM webos_fleet.delivery_run_claim c
+          JOIN webos_exchange.revision_info i ON i.revision=c.ticket_revision WHERE c.run=wanted));
+END $$;
+
+CREATE FUNCTION webos_fleet.delivery_run_options(team uuid,crm_id uuid,crm_revision text,fleet_id uuid,fleet_revision text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_fleet.delivery_run_actor('read'); c webos_files.current_app_project; f webos_files.current_app_project;
+BEGIN
+    IF NOT webos_fleet.delivery_run_manager(team,who) THEN RAISE EXCEPTION 'The dispatcher must manage the business' USING ERRCODE='42501'; END IF;
+    c:=webos_fleet.delivery_run_source(who,team,crm_id,crm_revision,'crm/1-json-1');
+    f:=webos_fleet.delivery_run_source(who,team,fleet_id,fleet_revision,'fleet/1-json-1');
+    RETURN jsonb_build_object('deals',(SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.title),'[]')
+      FROM webos_fleet.delivery_run_deals(webos_crm.read_native(who,c.id,c.ordinal)) r),
+      'vehicles',(SELECT coalesce(jsonb_agg(to_jsonb(r)-'loc' ORDER BY r.depot_name,r.vehicle_name),'[]')
+        FROM webos_fleet.delivery_run_assignments(webos_fleet.read_native(who,f.id,f.ordinal)) r),
+      'drivers',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',a.subject,'name',a.username) ORDER BY a.username),'[]')
+        FROM (SELECT owner AS subject FROM webos_business.ownership WHERE business=team AND until_at IS NULL
+          UNION SELECT person FROM webos_business.appointment WHERE business=team AND scope=team AND duty='work' AND until_at IS NULL) roster
+        JOIN webos_identity.account a USING(subject) WHERE NOT a.disabled AND webos_fleet.delivery_run_driver(team,a.subject)),
+      'receivers',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',a.subject,'name',a.username) ORDER BY a.username),'[]')
+        FROM webos_business.affiliation s JOIN webos_identity.account a ON a.subject=s.person
+        WHERE s.business=team AND s.relationship='customer' AND s.until_at IS NULL AND webos_fleet.delivery_run_customer(team,a.subject)));
+END $$;
+
+CREATE FUNCTION webos_fleet.delivery_run_write(f webos_files.current_app_project,doc jsonb,who text) RETURNS bigint
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE spec webos_files.project_codec; body bytea; edition bigint:=f.ordinal+1;
+BEGIN
+    SELECT * INTO STRICT spec FROM webos_files.project_codec WHERE codec='fleet/1-json-1';
+    body:=webos_files.write_generated(spec,f.subject,f.id,edition,doc);
+    IF octet_length(body)>134217728 THEN RAISE EXCEPTION 'Fleet project exceeds 128 MiB' USING ERRCODE='WF409'; END IF;
+    PERFORM webos_files.check_quota(f.subject,octet_length(body)-f.size,0);
+    INSERT INTO webos_files.revision(subject,id,ordinal,digest,actor,accepted_at,codec,export_size)
+        VALUES(f.subject,f.id,edition,encode(sha256(body),'hex'),who,clock_timestamp(),spec.codec,octet_length(body));
+    RETURN webos_exchange.reference(f.subject,f.id,edition);
+END $$;
+
+CREATE FUNCTION webos_fleet.delivery_run_plan(wanted uuid,team uuid,crm_id uuid,crm_revision text,fleet_id uuid,fleet_revision text,
+    pipeline_id text,deal_id text,depot_id text,assignment_id text,driver_id text,receiver_id text,day_value date,
+    destination_value text,load_value text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_fleet.delivery_run_actor('replace'); c webos_files.current_app_project; f webos_files.current_app_project;
+    prior webos_fleet.delivery_run; payload jsonb; chosen record; vehicle_assignment record; doc jsonb; stop jsonb; accepted bigint;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4831,0);
+    IF NOT webos_fleet.delivery_run_manager(team,who) OR NOT webos_fleet.delivery_run_driver(team,driver_id)
+      OR NOT webos_fleet.delivery_run_customer(team,receiver_id) OR receiver_id IN (who,driver_id) THEN
+        RAISE EXCEPTION 'Choose the assigned driver and named customer' USING ERRCODE='42501';
+    END IF;
+    payload:=jsonb_build_array(team,crm_id,crm_revision,fleet_id,fleet_revision,pipeline_id,deal_id,depot_id,
+        assignment_id,driver_id,receiver_id,day_value,destination_value,load_value);
+    SELECT * INTO prior FROM webos_fleet.delivery_run WHERE id=wanted;
+    IF FOUND THEN
+        IF prior.dispatcher<>who OR prior.plan IS DISTINCT FROM payload THEN
+            RAISE EXCEPTION 'This identifier already records another load' USING ERRCODE='WF409'; END IF;
+        RETURN webos_fleet.delivery_run_details(wanted);
+    END IF;
+    c:=webos_fleet.delivery_run_source(who,team,crm_id,crm_revision,'crm/1-json-1');
+    f:=webos_fleet.delivery_run_source(who,team,fleet_id,fleet_revision,'fleet/1-json-1');
+    SELECT * INTO chosen FROM webos_fleet.delivery_run_deals(webos_crm.read_native(who,c.id,c.ordinal)) r
+        WHERE (r.pipeline,r.deal)=(pipeline_id,deal_id);
+    IF NOT FOUND THEN RAISE EXCEPTION 'Choose the saved won deal and customer' USING ERRCODE='WF409'; END IF;
+    doc:=webos_fleet.read_native(who,f.id,f.ordinal);
+    SELECT * INTO vehicle_assignment FROM webos_fleet.delivery_run_assignments(doc) r
+        WHERE (r.depot,r.assignment)=(depot_id,assignment_id);
+    IF NOT FOUND OR day_value<vehicle_assignment.starts OR day_value>vehicle_assignment.ends THEN
+        RAISE EXCEPTION 'Choose a planned date within the saved vehicle assignment' USING ERRCODE='WF409'; END IF;
+    PERFORM webos_teams.bind_app_project(team,f.id,fleet_revision,'fleet/1-json-1');
+    PERFORM webos_teams.bind_app_project(team,c.id,crm_revision,'crm/1-json-1');
+    stop:=jsonb_build_object('id',wanted,'orderRef',webos_fleet.delivery_run_reference(wanted),'destination',destination_value,
+        'plannedDate',day_value,'events','[]'::jsonb);
+    doc:=jsonb_set(doc,vehicle_assignment.loc||'deliveryStops'::text,
+        coalesce(doc#>(vehicle_assignment.loc||'deliveryStops'::text),'[]')||jsonb_build_array(stop));
+    INSERT INTO webos_fleet.delivery_run(id,business,dispatcher,driver,receiver,crm_origin,deal,pipeline,title,customer,
+        destination,load_description,fleet_book,depot,assignment,vehicle,contact,vehicle_name,contact_name,planned_day,plan)
+    VALUES(wanted,team,who,driver_id,receiver_id,webos_exchange.reference(who,c.id,c.ordinal),deal_id,pipeline_id,
+        chosen.title,chosen.customer,destination_value,load_value,f.id,depot_id,assignment_id,vehicle_assignment.vehicle,
+        vehicle_assignment.contact,vehicle_assignment.vehicle_name,vehicle_assignment.operator_name,day_value,payload);
+    accepted:=webos_fleet.delivery_run_write(f,doc,who);
+    UPDATE webos_fleet.delivery_run SET planned_revision=accepted WHERE id=wanted;
+    RETURN webos_fleet.delivery_run_details(wanted);
+END $$;
+
+CREATE FUNCTION webos_fleet.delivery_run_protect() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE doc jsonb; d webos_fleet.delivery_run; a record; s jsonb;
+BEGIN
+    FOR d IN SELECT * FROM webos_fleet.delivery_run r WHERE (r.dispatcher,r.fleet_book)=(NEW.subject,NEW.id) LOOP
+        IF doc IS NULL THEN doc:=webos_fleet.read_native(NEW.subject,NEW.id,NEW.ordinal); END IF;
+        SELECT * INTO a FROM webos_fleet.delivery_run_assignments(doc) r WHERE (r.depot,r.assignment)=(d.depot,d.assignment);
+        IF NOT FOUND OR (a.vehicle,a.contact) IS DISTINCT FROM (d.vehicle,d.contact) THEN
+            RAISE EXCEPTION 'Keep the managed load on its original vehicle assignment' USING ERRCODE='WF409';
+        END IF;
+        SELECT stop INTO s FROM jsonb_array_elements(doc#>(a.loc||'deliveryStops'::text)) stop WHERE stop->>'id'=d.id::text;
+        IF (s->>'orderRef',s->>'destination',s->>'plannedDate',s->'events') IS DISTINCT FROM
+          (webos_fleet.delivery_run_reference(d.id),d.destination,d.planned_day::text,webos_fleet.delivery_run_events(d.id)) THEN
+            RAISE EXCEPTION 'Record changes to this stop through Delivery runs' USING ERRCODE='WF409';
+        END IF;
+    END LOOP;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER fleet_delivery_run_protect AFTER INSERT ON webos_files.revision
+FOR EACH ROW WHEN (NEW.codec='fleet/1-json-1') EXECUTE FUNCTION webos_fleet.delivery_run_protect();
+
+CREATE FUNCTION webos_fleet.delivery_run_event(wanted uuid,event_id uuid,action text,note_value text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_fleet.delivery_run_actor('replace'); d webos_fleet.delivery_run; f webos_files.current_app_project;
+    prior webos_fleet.delivery_run_event; previous webos_fleet.delivery_run_event; a record; doc jsonb; path text[];
+    stamp timestamptz; accepted bigint;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4831,0);
+    d:=webos_fleet.delivery_run_access(wanted,who,'driver');
+    SELECT * INTO prior FROM webos_fleet.delivery_run_event e WHERE e.id=event_id;
+    IF FOUND THEN
+        IF (prior.run,prior.driver,prior.kind,prior.note) IS DISTINCT FROM (wanted,who,action,note_value) THEN
+            RAISE EXCEPTION 'This event identifier already records different details' USING ERRCODE='WF409'; END IF;
+        RETURN webos_fleet.delivery_run_details(wanted);
+    END IF;
+    SELECT * INTO previous FROM webos_fleet.delivery_run_event e WHERE e.run=wanted ORDER BY position DESC LIMIT 1;
+    IF action IS NULL OR NOT (CASE coalesce(previous.kind,'planned')
+        WHEN 'planned' THEN action='departed' WHEN 'failed' THEN action='departed'
+        WHEN 'departed' THEN action IN ('failed','delivered') ELSE false END) THEN
+        RAISE EXCEPTION 'This event does not follow the last signed delivery action' USING ERRCODE='WF409';
+    END IF;
+    f:=webos_fleet.delivery_run_source(d.dispatcher,d.business,d.fleet_book,NULL,'fleet/1-json-1');
+    doc:=webos_fleet.read_native(f.subject,f.id,f.ordinal);
+    SELECT * INTO a FROM webos_fleet.delivery_run_assignments(doc) r WHERE (r.depot,r.assignment)=(d.depot,d.assignment);
+    SELECT a.loc||ARRAY['deliveryStops',(n-1)::text,'events'] INTO STRICT path
+        FROM jsonb_array_elements(doc#>(a.loc||'deliveryStops'::text)) WITH ORDINALITY s(stop,n) WHERE stop->>'id'=d.id::text;
+    stamp:=greatest(date_trunc('milliseconds',clock_timestamp()),previous.occurred_at+interval '1 millisecond');
+    INSERT INTO webos_fleet.delivery_run_event(id,run,position,driver,kind,occurred_at,note)
+         VALUES(event_id,wanted,coalesce(previous.position,0)+1,who,action,stamp,note_value);
+    doc:=jsonb_set(doc,path,webos_fleet.delivery_run_events(wanted));
+    accepted:=webos_fleet.delivery_run_write(f,doc,who);
+    UPDATE webos_fleet.delivery_run_event SET fleet_revision=accepted WHERE id=event_id;
+    RETURN webos_fleet.delivery_run_details(wanted);
+END $$;
+
+CREATE FUNCTION webos_fleet.delivery_run_receive(wanted uuid) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_fleet.delivery_run_actor('replace'); d webos_fleet.delivery_run; delivered_id uuid;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4831,0);
+    d:=webos_fleet.delivery_run_access(wanted,who,'receiver');
+    SELECT e.id INTO delivered_id FROM webos_fleet.delivery_run_event e WHERE e.run=wanted AND e.kind='delivered' AND e.fleet_revision IS NOT NULL;
+    IF delivered_id IS NULL THEN RAISE EXCEPTION 'Wait for the driver to record delivery proof' USING ERRCODE='WF409'; END IF;
+    INSERT INTO webos_fleet.delivery_run_receipt(run,receiver,delivered) VALUES(wanted,who,delivered_id) ON CONFLICT DO NOTHING;
+    RETURN webos_fleet.delivery_run_details(d.id);
+END $$;
+
+CREATE FUNCTION webos_fleet.delivery_run_attach_claim(wanted uuid,project_id uuid,expected text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE who text:=webos_fleet.delivery_run_actor('replace'); d webos_fleet.delivery_run; p webos_files.current_app_project;
+    prior webos_fleet.delivery_run_claim; ticket text; subject text:='Delivery claim '||webos_fleet.delivery_run_reference(wanted);
+BEGIN
+    PERFORM pg_advisory_xact_lock(4831,0);
+    d:=webos_fleet.delivery_run_access(wanted,who,'receiver');
+    IF NOT EXISTS(SELECT FROM webos_fleet.delivery_run_receipt r WHERE r.run=wanted) THEN
+        RAISE EXCEPTION 'Confirm the delivery proof before attaching a claim' USING ERRCODE='WF409'; END IF;
+    SELECT * INTO prior FROM webos_fleet.delivery_run_claim r WHERE r.run=wanted;
+    IF FOUND THEN
+        IF (prior.ticket_book,(SELECT token FROM webos_exchange.revision_info WHERE revision=prior.ticket_revision))
+              IS DISTINCT FROM (project_id,expected) THEN
+            RAISE EXCEPTION 'This delivery already has an original claim' USING ERRCODE='WF409'; END IF;
+        RETURN webos_fleet.delivery_run_details(wanted);
+    END IF;
+    p:=webos_fleet.delivery_run_source(who,d.business,project_id,expected,'help-desk/1-json-1');
+    SELECT min(a->>0) INTO ticket FROM jsonb_array_elements(webos_helpdesk.read_native(who,p.id,p.ordinal)->'records') a
+        WHERE a->>0 ~ '^hd:[A-Za-z0-9_-]+:t:[0-9]+$' AND a#>>'{1,value,subject}'=subject HAVING count(*)=1;
+    IF ticket IS NULL THEN RAISE EXCEPTION 'Save one Help Desk ticket with the exact delivery claim subject' USING ERRCODE='WF409'; END IF;
+    INSERT INTO webos_fleet.delivery_run_claim(run,ticket_revision,receiver,ticket_book,ticket_key)
+        VALUES(wanted,webos_exchange.reference(who,p.id,p.ordinal),who,p.id,ticket);
+    RETURN webos_fleet.delivery_run_details(wanted);
+END $$;
+
+REVOKE ALL ON webos_fleet.delivery_run,webos_fleet.delivery_run_event,webos_fleet.delivery_run_receipt,webos_fleet.delivery_run_claim FROM PUBLIC;
+REVOKE ALL ON FUNCTION webos_fleet.delivery_run_actor(text),webos_fleet.delivery_run_manager(uuid,text),
+    webos_fleet.delivery_run_driver(uuid,text),webos_fleet.delivery_run_customer(uuid,text),
+    webos_fleet.delivery_run_roles(webos_fleet.delivery_run,text),webos_fleet.delivery_run_access(uuid,text,text),
+    webos_fleet.delivery_run_reference(uuid),webos_fleet.delivery_run_source(text,uuid,uuid,text,text),
+    webos_fleet.delivery_run_deals(jsonb),webos_fleet.delivery_run_assignments(jsonb),webos_fleet.delivery_run_events(uuid),
+    webos_fleet.delivery_run_state(uuid),webos_fleet.delivery_run_list(),webos_fleet.delivery_run_details(uuid),
+    webos_fleet.delivery_run_options(uuid,uuid,text,uuid,text),webos_fleet.delivery_run_write(webos_files.current_app_project,jsonb,text),
+    webos_fleet.delivery_run_plan(uuid,uuid,uuid,text,uuid,text,text,text,text,text,text,text,date,text,text),webos_fleet.delivery_run_protect(),
+    webos_fleet.delivery_run_event(uuid,uuid,text,text),webos_fleet.delivery_run_receive(uuid),webos_fleet.delivery_run_attach_claim(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION webos_fleet.delivery_run_list(),webos_fleet.delivery_run_details(uuid),
+    webos_fleet.delivery_run_options(uuid,uuid,text,uuid,text),
+    webos_fleet.delivery_run_plan(uuid,uuid,uuid,text,uuid,text,text,text,text,text,text,text,date,text,text),
+    webos_fleet.delivery_run_event(uuid,uuid,text,text),webos_fleet.delivery_run_receive(uuid),
+    webos_fleet.delivery_run_attach_claim(uuid,uuid,text) TO :"files_role";
+COMMIT;

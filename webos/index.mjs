@@ -18,6 +18,8 @@ export function mount(host) {
     if (!context.valid() || controller.signal.aborted) return;
     const {installEmergencyRelief}=await import('./emergency-relief.mjs');
     installEmergencyRelief(view,context,controller.signal,host,'supplies');
+    const {installCustomerDeliveries} = await import('./customer-deliveries.mjs');
+    if (context.valid() && !controller.signal.aborted) installCustomerDeliveries(view,context,controller.signal,manifest.id);
     const {installTeamProjects}=await import('./team-projects.mjs');
     await installTeamProjects(view,context,controller.signal,manifest);
     const {installScanner}=await import('./native/scanner.mjs');

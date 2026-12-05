@@ -1,5 +1,6 @@
 """Fleet team projects and package scans use authenticated WebOS Files commands."""
 import base64
+from datetime import date
 import re
 from uuid import UUID
 
@@ -23,6 +24,19 @@ SCAN_FIELDS = {
     'scan-revoke': (*FILE_BINDING, 'assignment'),
     'scan-record': ('business', 'assignment', 'requestId', 'barcode'),
 }
+
+
+DELIVERY_SOURCE = ('business','crm','crmRevision','fleet','fleetRevision')
+DELIVERY_FIELDS = {
+    'delivery-run-list': (),
+    'delivery-run-details': ('run',),
+    'delivery-run-options': DELIVERY_SOURCE,
+    'delivery-run-plan': ('run',*DELIVERY_SOURCE,'pipeline','deal','depot','assignment','driver','receiver','day','destination','load'),
+    'delivery-run-event': ('run','event','kind','note'),
+    'delivery-run-receive': ('run',),
+    'delivery-run-attach-claim': ('run','project','revision'),
+}
+DELIVERY_WRITES = DELIVERY_FIELDS.keys() - {'delivery-run-list','delivery-run-details','delivery-run-options'}
 
 
 def identifier(value):
@@ -78,6 +92,48 @@ def project_request(store, principal, request):
 
 
 
+def delivery_value(request, field):
+    value = request[field]
+    if field in ('run','event','business','crm','fleet','project'):
+        return UUID(identifier(value))
+    if field in ('crmRevision','fleetRevision','revision'):
+        source = {'crmRevision':'crm','fleetRevision':'fleet','revision':'project'}[field]
+        project_revision(identifier(request[source]),value)
+        return value
+    if field in ('driver','receiver') and isinstance(value,str) and value.startswith('user:'):
+        identifier(value[5:])
+        return value
+    if field == 'day' and isinstance(value,str) and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}',value):
+        return date.fromisoformat(value)
+    if field == 'kind' and value in ('departed','failed','delivered'):
+        return value
+    if field in ('pipeline','deal','assignment','depot') and isinstance(value,str):
+        if re.fullmatch(r'[@A-Za-z0-9_-]{1,128}',value) or (field=='depot' and value==''):
+            return value
+    if field in ('destination','load','note') and isinstance(value,str):
+        minimum = 0 if field=='note' and request.get('kind')=='departed' else 1
+        maximum = {'destination':180,'load':600,'note':300}[field]
+        if minimum <= len(value.strip()) <= maximum and not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]',value):
+            return value.strip()
+    raise Denied('Review the delivery run form')
+
+
+def delivery_request(store, principal, request):
+    if principal.kind != 'registered':
+        raise Denied('Sign in for delivery runs')
+    operation = request['operation']
+    fields = DELIVERY_FIELDS[operation]
+    exact(request, ('resource','operation',*fields))
+    args = tuple(delivery_value(request,field) for field in fields)
+    query = 'SELECT webos_fleet.' + operation.replace('-', '_') + '(' + ','.join('%s' for _ in fields) + ')'
+    transaction = store.mutation if operation in DELIVERY_WRITES else store.tree
+    with transaction(principal) as db:
+        result = db.execute(query,args).fetchone()[0]
+    if operation in ('delivery-run-plan','delivery-run-event') and store.on_project_activity:
+        store.on_project_activity(principal)
+    return result
+
+
 def dispatch(store, principal, request):
     resource = request.get('resource')
     operation = request.get('operation')
@@ -90,6 +146,8 @@ def dispatch(store, principal, request):
         return project_request(store, principal, request)
     if operation in TEAM_FIELDS or operation in TEAM_CATALOG_FIELDS:
         return dispatch_project(store, principal, request, app='fleet', catalog_projects=True)
+    if operation in DELIVERY_FIELDS:
+        return delivery_request(store,principal,request)
     if operation not in SCAN_FIELDS:
         raise Denied('Unknown Fleet command')
     catalog = 'project' in request

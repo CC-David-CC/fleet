@@ -64,11 +64,13 @@ function recordEvent(assignmentId, stopId, kind) {
 
 function stopCard(assignment, stop) {
   const state = deliveryState(stop);
+  const managed = stop.orderRef === 'DR-' + stop.id.toUpperCase();
   return h('section.card', h('h2', stop.orderRef), h('p', stop.destination),
     h('p', assignmentLabel(assignment)), h('p', 'Planned for ' + stop.plannedDate), h('strong', status[state]),
     stop.events.length ? h('ol', stop.events.map((e) => h('li', h('time', { dateTime: e.at }, e.at),
       ' · ', e.kind === 'departed' ? 'Departed' : status[e.kind], e.note ? ' · ' + e.note : ''))) : null,
-    canEdit('assignments') ? h('div.actions', nextDeliveryEvents[state].map((kind) => h('button.btn', {
+    managed ? h('p', 'Managed in Delivery runs') : null,
+    !managed && canEdit('assignments') ? h('div.actions', nextDeliveryEvents[state].map((kind) => h('button.btn', {
       type: 'button', onClick: () => recordEvent(assignment.id, stop.id, kind),
     }, action[kind]))) : null);
 }
